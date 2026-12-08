@@ -3,21 +3,21 @@
     <string name="feature_wake_api_title">Фоновая активность</string>
     <string name="feature_wake_api_app_detail_summary">Узнайте, какие приложения запускают это приложение и как оно продолжает работать</string>
     <plurals name="feature_wake_api_keep_alive_apps">
-        <item quantity="one">%d приложение поддерживает свою работу</item>
-        <item quantity="few">%d приложения поддерживают свою работу</item>
-        <item quantity="many">%d приложений поддерживают свою работу</item>
-        <item quantity="other">%d приложения поддерживают свою работу</item>
+        <item quantity="one">%d приложение удерживается в фоне</item>
+        <item quantity="few">%d приложения удерживаются в фоне</item>
+        <item quantity="many">%d приложений удерживаются в фоне</item>
+        <item quantity="other">%d приложения удерживаются в фоне</item>
     </plurals>
     <plurals name="feature_wake_api_more_need_attention">
-        <item quantity="one">Еще %d приложение требует внимания</item>
-        <item quantity="few">Еще %d приложения требуют внимания</item>
-        <item quantity="many">Еще %d приложений требуют внимания</item>
-        <item quantity="other">Еще %d приложения требуют внимания</item>
+        <item quantity="one">Еще у %d приложения периодические запуски</item>
+        <item quantity="few">Еще у %d приложений периодические запуски</item>
+        <item quantity="many">Еще у %d приложений периодические запуски</item>
+        <item quantity="other">Еще у %d приложений периодические запуски</item>
     </plurals>
     <string name="feature_wake_api_all_managed">Система управляет всеми приложениями</string>
     <string name="feature_wake_api_none_found">Приложений с постоянной фоновой активностью не найдено</string>
-    <string name="feature_wake_api_section_keep_alive">Поддерживают свою работу</string>
-    <string name="feature_wake_api_section_attention">Требуют внимания</string>
+    <string name="feature_wake_api_section_keep_alive">Удерживаются в фоне</string>
+    <string name="feature_wake_api_section_attention">Периодические запуски</string>
     <plurals name="feature_wake_api_times">
         <item quantity="one">%d раз</item>
         <item quantity="few">%d раза</item>
@@ -85,8 +85,8 @@
     <string name="feature_wake_api_looks_for_restart">Приложения, которые перезапускаются после закрытия</string>
     <string name="feature_wake_api_looks_for_each_other">Приложения, которые запускают друг друга</string>
     <string name="feature_wake_api_looks_for_screen_off">Приложения, которые продолжают работать с выключенным экраном</string>
-    <string name="feature_wake_api_status_keep_alive">Поддерживает свою работу</string>
-    <string name="feature_wake_api_status_attention">Требует внимания</string>
+    <string name="feature_wake_api_status_keep_alive">Удерживается в фоне</string>
+    <string name="feature_wake_api_status_attention">Периодические запуски</string>
     <string name="feature_wake_api_status_all_blocked">Все способы поддержания работы заблокированы</string>
     <plurals name="feature_wake_api_background_starts">
         <item quantity="one">Запускалось в фоновом режиме %d раз за последние 7 дней</item>
@@ -126,7 +126,7 @@
     <string name="feature_wake_api_relation_inbound">Запускается приложением %s</string>
     <string name="feature_wake_api_relation_outbound">Запускает %s</string>
     <string name="feature_wake_api_method_restart">Перезапускается после закрытия</string>
-    <string name="feature_wake_api_method_self_start">Собственные процессы запускают друг друга</string>
+    <string name="feature_wake_api_method_self_start">Перезапуск своих процессов</string>
     <string name="feature_wake_api_method_system_event">Запускается при получении системной рассылки</string>
     <string name="feature_wake_api_method_timed">Пробуждается по таймеру</string>
     <string name="feature_wake_api_method_screen_off">Продолжает работать при выключенном экране</string>
@@ -258,7 +258,7 @@
     <string name="feature_wake_api_choice_with_component">%1$s · %2$s</string>
     <string name="feature_wake_api_search_apps">Поиск приложений</string>
     <string name="feature_wake_api_search_keep_alive">Удержание</string>
-    <string name="feature_wake_api_search_attention">Внимание</string>
+    <string name="feature_wake_api_search_attention">Периодические</string>
     <string name="feature_wake_api_search_dormant">Скрытый автозапуск</string>
     <string name="feature_wake_api_search_empty">Подходящих приложений нет</string>
     <string name="feature_wake_api_browse_installed_apps">Просмотреть установленные приложения</string>
