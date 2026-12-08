@@ -185,3 +185,10 @@ device tests, coverage, graphs, release builds, and baseline profiles.
   and features in an issue first, link it in the PR, and update affected docs.
 - Run relevant tests, lint, and formatting checks. Review the diff and wait for
   the required CI checks to pass before merging.
+
+## Fork Workflow & Owner Communication
+
+- **CI/Build environment**: Builds run on GitHub servers via GitHub Actions workflows (`.github/workflows/`), not locally.
+- **Owner role**: The repository owner is not a coder — they provide architectural ideas, test builds on a real device, and verify translations/UI. Keep explanations clear, practical, and free of unnecessary low-level code jargon when communicating with the owner.
+- **Canonical UI names from `res/values-ru/strings.xml` — NO guessing or paraphrasing**: It is **strictly forbidden** to take button, menu item, screen, or setting names from memory, back-translate them from English, or paraphrase them in your own words. Before mentioning any UI element (in code, responses to the owner, prompts, or documentation), the agent **must grep `res/values-ru/strings.xml`** (and `values-ru-rRU/strings.xml` if present) across the repo modules (`app-compose`, `core/*`, `feature/*`) to use the exact canonical Russian string.
+

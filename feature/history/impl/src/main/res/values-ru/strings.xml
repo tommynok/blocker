@@ -46,13 +46,13 @@
     <string name="feature_history_impl_source_time">%1$s · %2$s</string>
     <string name="feature_history_impl_restoration_joiner">%1$s. %2$s.</string>
     <plurals name="feature_history_impl_turned_off">
-        <item quantity="one">Отключён %d компонент</item>
+        <item quantity="one">Отключен %d компонент</item>
         <item quantity="few">Отключено %d компонента</item>
         <item quantity="many">Отключено %d компонентов</item>
         <item quantity="other">Отключено %d компонента</item>
     </plurals>
     <plurals name="feature_history_impl_turned_on">
-        <item quantity="one">Включён %d компонент</item>
+        <item quantity="one">Включен %d компонент</item>
         <item quantity="few">Включено %d компонента</item>
         <item quantity="many">Включено %d компонентов</item>
         <item quantity="other">Включено %d компонента</item>
@@ -70,7 +70,7 @@
         <item quantity="other">Включено %d</item>
     </plurals>
     <plurals name="feature_history_impl_changed">
-        <item quantity="one">Изменён %d компонент</item>
+        <item quantity="one">Изменен %d компонент</item>
         <item quantity="few">Изменено %d компонента</item>
         <item quantity="many">Изменено %d компонентов</item>
         <item quantity="other">Изменено %d компонента</item>
