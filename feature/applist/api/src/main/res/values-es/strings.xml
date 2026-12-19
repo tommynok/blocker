@@ -15,7 +15,6 @@
   ~ limitations under the License.
   --><resources>
     <string name="feature_applist_api_sort_menu">Orden de menú</string>
-    <string name="feature_applist_api_app_slimming">Simplificación de aplicaciones</string>
     <string name="feature_applist_api_settings">Configuración</string>
     <string name="feature_applist_api_support_and_feedback">Soporte y comentarios</string>
     <string name="feature_applist_api_no_applications_to_display">No hay aplicaciones para mostrar</string>
@@ -32,4 +31,10 @@
     <string name="feature_applist_api_running_apps">Aplicaciones en ejecución</string>
     <string name="feature_applist_api_disabled_apps">Aplicaciones deshabilitadas</string>
     <string name="feature_applist_api_load_failed">No se pudo cargar la lista de aplicaciones. Deslice hacia abajo para volver a intentarlo.</string>
+    <string name="feature_applist_api_sync_blocked">Reglas que bloquean la sincronización de cuentas</string>
+    <string name="feature_applist_api_review_sync_blocks">Algunos dispositivos pueden reiniciarse repetidamente al desbloquearlos. Toca para revisar estas reglas.</string>
+    <string name="feature_applist_api_sync_block_detail">Quitar estos bloqueos de Intent Firewall afecta a todos los usuarios y perfiles de trabajo. Los ajustes del gestor de paquetes no cambiarán.</string>
+    <string name="feature_applist_api_all_sync">Todos los servicios de sincronización de cuentas</string>
+    <string name="feature_applist_api_unblock_sync">Quitar bloqueos</string>
+    <string name="feature_applist_api_sync_unblock_failed">No se pudieron quitar todos los bloqueos de sincronización. Comprueba el acceso root y vuelve a intentarlo.</string>
 </resources>

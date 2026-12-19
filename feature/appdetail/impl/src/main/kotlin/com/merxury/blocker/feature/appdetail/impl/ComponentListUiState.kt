@@ -17,6 +17,8 @@
 package com.merxury.blocker.feature.appdetail.impl
 
 import com.merxury.blocker.core.model.component.ComponentId
+import com.merxury.blocker.core.model.sdk.SdkHookAppState
+import com.merxury.blocker.core.model.sdk.SdkHookExtensionStatus
 import com.merxury.blocker.core.model.system.ReadFailure
 import com.merxury.blocker.core.ui.TabState
 import com.merxury.blocker.core.ui.component.ComponentRow
@@ -42,6 +44,8 @@ data class ComponentListUiState(
     val refreshFailure: ReadFailure? = null,
     val accessCheckFailed: Boolean = false,
     val message: ListMessage? = null,
+    val sdkHook: SdkHookAppState = SdkHookAppState(),
+    val sdkHookDialog: SdkHookDialog? = null,
 )
 
 /**
@@ -49,7 +53,11 @@ data class ComponentListUiState(
  * matched rules tab every component the rules match, each once. None on the app info tab.
  */
 internal fun ComponentListUiState.componentsOfSelectedPage(): List<ComponentId> = when (val tab = tabs.selectedItem) {
-    AppDetailTabs.Sdk -> (matchedRules as? MatchedRulesUiState.Loaded)?.rules.orEmpty().flatMap { rule -> rule.rows.map { it.id } }.distinct()
+    AppDetailTabs.Sdk -> (matchedRules as? MatchedRulesUiState.Loaded)?.rules.orEmpty()
+        .filter { it.metadataReadable }
+        .flatMap { rule -> rule.rows.map { it.id } }
+        .distinct()
+
     else -> (components as? ComponentsUiState.Loaded)?.components?.of(tab)?.map { it.id }.orEmpty()
 }
 
@@ -84,13 +92,60 @@ sealed interface MatchedRulesUiState {
     data class Loaded(val rules: List<MatchedRule>) : MatchedRulesUiState
 }
 
-/** A general rule with the components of this app it matches. */
+/**
+ * An identified SDK or matched general rule with the app's declared components.
+ *
+ * [rows] are components attributed exclusively to this entry and are acted on by batch controls.
+ * [sharedRows] are components shared across multiple SDKs; users can inspect or toggle them
+ * individually without including them in per-SDK or page-level batch actions.
+ * [metadataReadable] is false when manifest declarations for this SDK could not be read.
+ */
 data class MatchedRule(
-    val id: Int,
+    val key: String,
+    val ruleId: Int?,
     val title: String,
     val icon: File?,
     val rows: List<ComponentRow>,
+    val sharedRows: List<ComponentRow> = emptyList(),
+    val metadataReadable: Boolean = true,
+    val sdkId: String? = null,
+    val hookSupported: Boolean = false,
 )
+
+/** On-demand guidance dialog shown when toggling an SDK switch cannot apply yet. */
+enum class SdkHookDialog {
+    NotInstalled,
+    NotActive,
+    OutOfScope,
+    Untrusted,
+    Incompatible,
+    RemotePrefsUnavailable,
+    UnsupportedProfile,
+    ;
+
+    companion object {
+        fun fromStatus(status: SdkHookExtensionStatus): SdkHookDialog? = when (status) {
+            SdkHookExtensionStatus.NotInstalled -> NotInstalled
+
+            SdkHookExtensionStatus.NotActive -> NotActive
+
+            SdkHookExtensionStatus.OutOfScope -> OutOfScope
+
+            SdkHookExtensionStatus.Untrusted -> Untrusted
+
+            SdkHookExtensionStatus.Incompatible -> Incompatible
+
+            SdkHookExtensionStatus.RemotePrefsUnavailable -> RemotePrefsUnavailable
+
+            SdkHookExtensionStatus.UnsupportedProfile -> UnsupportedProfile
+
+            SdkHookExtensionStatus.Ready,
+            SdkHookExtensionStatus.StorageFailed,
+            SdkHookExtensionStatus.Unknown,
+            -> null
+        }
+    }
+}
 
 sealed interface ListMessage {
     /** A refresh failed; the rows shown are the ones cached before. */
@@ -105,6 +160,18 @@ sealed interface ListMessage {
 
     /** The privileged channel's first access check did not settle, so nothing could be read. */
     data object AccessCheckFailed : ListMessage
+
+    /** An SDK initialization switch change was saved; restarting the target app applies it. */
+    data class SdkHookRestartRequired(val id: Long, val canForceStop: Boolean) : ListMessage
+
+    /** Updating an SDK initialization switch failed. */
+    data object SdkHookFailed : ListMessage
+
+    /** Target app was force-stopped from the SDK hook snackbar. */
+    data object SdkHookForceStopped : ListMessage
+
+    /** Force-stopping the target app from the SDK hook snackbar failed. */
+    data object SdkHookForceStopFailed : ListMessage
 }
 
 /** Why launching an activity, stopping a service or granting access failed, as the user is told. */

@@ -36,7 +36,6 @@
     <string name="core_ui_no_components">No components</string>
     <string name="core_ui_matched" tools:ignore="PluralsCandidate">%1$d matched, %2$d blocked, %3$d enabled.</string>
     <string name="core_ui_description">Description</string>
-    <string name="core_ui_edit_description">Edit description</string>
     <string name="core_ui_blocking_effect">Blocking effect</string>
     <string name="core_ui_applicable_application">Applicable app</string>
     <string name="core_ui_loading">Loading</string>
@@ -117,4 +116,6 @@
     </plurals>
     <string name="core_ui_reason_shizuku_shell">Shizuku is running with ADB permissions. Start Shizuku with root and try again.</string>
     <string name="core_ui_firewall_self_block_refused">Blocker cannot block its own components through IFW, because IFW rules apply to all users, including the Blocker you are using.</string>
+    <string name="core_ui_system_import_title">Import rules for system apps?</string>
+    <string name="core_ui_system_import_message">This import may block components that Android needs to start. Review the backup before continuing.</string>
 </resources>

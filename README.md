@@ -30,6 +30,17 @@ has the potential to be extended in the future.
 2. Easy to use
 3. Supports multiple control types
 
+## SDK and component catalog
+
+Blocker identifies third-party SDKs and displays component descriptions using data from
+[blocker-catalog](https://github.com/lihenggui/blocker-catalog). The app downloads catalog updates
+automatically, so newly added SDKs and component descriptions arrive without an app update.
+
+If an SDK is not recognized yet or a component description is missing or inaccurate, you can open
+an issue or contribute rules directly in
+[blocker-catalog](https://github.com/lihenggui/blocker-catalog) (manually or with an AI coding
+agent; see its [contributing guide](https://github.com/lihenggui/blocker-catalog/blob/main/CONTRIBUTING.md)).
+
 ## Introduction to different component controllers
 ### Package Manager
 
@@ -56,6 +67,12 @@ Each intent sent by an application is filtered by the Intent Firewall, with rule
 Only system applications can read and write the directory where the configuration file is stored, and third-party applications do not have permission to access it.
 
 The firewall cannot stop implicit broadcasts to a single receiver, so Intent Firewall mode disables broadcast receivers through PackageManager. Applications can detect this disabled state.
+
+#### Account sync services
+
+On some devices, blocking an account sync service with Intent Firewall can cause Android to restart repeatedly after you unlock the device. Blocker asks for confirmation when you block an individual sync service. Batch actions and rule imports skip services that Blocker identifies as sync adapters. If a custom XML file must be restored as a whole and contains such a rule, Blocker skips the file.
+
+When Blocker can read the firewall rules, the app list shows a warning for existing unconditional blocks on account sync. You can review and remove those blocks there. This affects all users and work profiles and leaves PackageManager settings unchanged.
 
 #### Differences between Intent Firewall and Package Manager
 Intent Firewall, indeed it is a firewall, it has no impact on component status. The application detects the component is on, but it just cannot start the component.

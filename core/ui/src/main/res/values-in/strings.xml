@@ -19,7 +19,6 @@
     <string name="core_ui_stop_service">Stop layanan</string>
     <string name="core_ui_matched">%1$d cocok, %2$d diblokir, %3$d diaktifkan.</string>
     <string name="core_ui_description">Keterangan</string>
-    <string name="core_ui_edit_description">Ubah keterangan</string>
     <string name="core_ui_blocking_effect">Efek pemblokiran</string>
     <string name="core_ui_applicable_application">Apl berlaku</string>
     <string name="core_ui_loading">Memuat</string>
@@ -94,4 +93,6 @@
     </plurals>
     <string name="core_ui_reason_shizuku_shell">Shizuku berjalan dengan izin ADB. Jalankan Shizuku dengan akses root, lalu coba lagi.</string>
     <string name="core_ui_firewall_self_block_refused">Blocker tidak dapat memblokir komponennya sendiri melalui IFW karena aturan IFW berlaku untuk semua pengguna, termasuk instans Blocker yang sedang digunakan.</string>
+    <string name="core_ui_system_import_title">Impor aturan untuk aplikasi sistem?</string>
+    <string name="core_ui_system_import_message">Aturan yang diimpor dapat memblokir komponen yang diperlukan Android untuk memulai. Periksa cadangan sebelum melanjutkan.</string>
 </resources>

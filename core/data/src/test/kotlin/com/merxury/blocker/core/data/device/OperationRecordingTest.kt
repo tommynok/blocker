@@ -23,6 +23,7 @@ import com.merxury.blocker.core.database.history.OperationEntity
 import com.merxury.blocker.core.database.history.asExternalModel
 import com.merxury.blocker.core.domain.control.BatchKey
 import com.merxury.blocker.core.domain.control.ComponentBatchRunner
+import com.merxury.blocker.core.domain.control.ReviewComponentBlockUseCase
 import com.merxury.blocker.core.model.ComponentType
 import com.merxury.blocker.core.model.component.AppKey
 import com.merxury.blocker.core.model.component.ComponentDeclaration
@@ -51,6 +52,7 @@ import com.merxury.blocker.core.rule.backup.MatRuleImporter
 import com.merxury.blocker.core.rule.backup.PackageManagerReset
 import com.merxury.blocker.core.rule.backup.RuleRunResult
 import com.merxury.blocker.core.testing.repository.TestUserDataRepository
+import com.merxury.blocker.core.testing.repository.device.FakeInstalledAppRepository
 import com.merxury.blocker.core.testing.repository.device.FakePmBlockRecordSeeder
 import com.merxury.blocker.core.testing.storage.FakeBackupStorage
 import kotlinx.coroutines.Dispatchers
@@ -122,7 +124,7 @@ class OperationRecordingTest : DeviceRepositoryTestBase() {
         val repository = repository()
         system.install(installedApp(PKG), *firstPackage.toTypedArray())
         system.install(installedApp(OTHER_PKG), otherService)
-        val runner = ComponentBatchRunner(repository, backgroundScope, controlActivity, recorder)
+        val runner = ComponentBatchRunner(repository, backgroundScope, controlActivity, recorder, ReviewComponentBlockUseCase({ emptySet() }, FakeInstalledAppRepository()) { { error("Unexpected block confirmation") } })
 
         runBatch(runner, BatchKey.Search(OWNER), target, ControlGoal.BLOCK)
 
@@ -137,14 +139,13 @@ class OperationRecordingTest : DeviceRepositoryTestBase() {
     @Test
     fun givenEveryBatchKey_whenBatchesRun_thenOperationsHaveTheirOwnSourcesAndReferences() = runTest {
         val repository = repository()
-        val runner = ComponentBatchRunner(repository, backgroundScope, controlActivity, recorder)
+        val runner = ComponentBatchRunner(repository, backgroundScope, controlActivity, recorder, ReviewComponentBlockUseCase({ emptySet() }, FakeInstalledAppRepository()) { { error("Unexpected block confirmation") } })
         val app = AppKey(PKG, OWNER)
         val cases = listOf(
             BatchKey.App(app) to (OperationSource.APP_DETAIL to PKG),
             BatchKey.Search(OWNER) to (OperationSource.SEARCH to null),
             BatchKey.GeneralRules(OWNER) to (OperationSource.GENERAL_RULE to null),
             BatchKey.Rule(42, OWNER) to (OperationSource.RULE_DETAIL to "42"),
-            BatchKey.Debloater(app) to (OperationSource.DEBLOATER to PKG),
         )
 
         cases.forEachIndexed { index, (key, _) ->
@@ -157,20 +158,19 @@ class OperationRecordingTest : DeviceRepositoryTestBase() {
     }
 
     @Test
-    fun givenSameComponentTwiceInOneScope_whenRecorded_thenFirstBeforeAndLastAfterAreKept() = runTest {
+    fun givenSameComponentTwiceInOneScope_whenRecorded_thenOnlyOwnedLayerChangesAreMerged() = runTest {
         val repository = repository()
 
         recorder.withOperation(OperationSource.EXTERNAL_PROVIDER) {
             repository.control(request(), it).toList()
-            // PM changed outside Blocker between requests. The second request clears the IFW block.
+            // PM changed outside Blocker between IFW-only requests. The second request clears the IFW block.
             system.put(OWNER, service, PmSetting.ENABLED)
             repository.control(request(ControlGoal.UNBLOCK), it).toList()
         }
 
+        // Net IFW change returned to NOT_BLOCKED and the bystander PM change must not be absorbed.
         val operation = history.observeOperations().first().single()
-        assertThat(entries(operation.id)).containsExactly(
-            OperationEntry(operation.id, key, service.type, clear, clear.copy(pm = PmSetting.ENABLED)),
-        )
+        assertThat(entries(operation.id)).isEmpty()
     }
 
     @Test
@@ -263,7 +263,7 @@ class OperationRecordingTest : DeviceRepositoryTestBase() {
         val other = declaration("Other", ComponentType.SERVICE, OTHER_PKG)
         system.install(installedApp(OTHER_PKG), other)
         val userData = TestUserDataRepository().apply { setControllerType(ControllerType.IFW) }
-        val importer = MatRuleImporter(apps, repository, channel, userData, recorder)
+        val importer = MatRuleImporter(apps, repository, channel, userData, recorder, { emptySet() })
 
         val result = importer.import(listOf(service.id.flatten(), other.id.flatten()), OWNER)
 
@@ -288,7 +288,7 @@ class OperationRecordingTest : DeviceRepositoryTestBase() {
             }.toMutableList()
             storage.putFile(set.fileOf(packageName), json.encodeToString(BlockerRule(packageName, components = entries)))
         }
-        val importer = BlockerRuleImporter(apps, repository, channel, json, recorder)
+        val importer = BlockerRuleImporter(apps, repository, channel, json, recorder, { emptySet() })
 
         val result = importer.import(storage, set, OWNER)
 

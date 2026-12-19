@@ -16,7 +16,9 @@
 
 package com.merxury.blocker.feature.appdetail.impl
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.Intent
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -37,6 +39,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,19 +52,20 @@ import coil3.toBitmap
 import com.materialkolor.ktx.themeColorOrNull
 import com.merxury.blocker.core.designsystem.theme.IconThemingState
 import com.merxury.blocker.core.rule.entity.resultMessage
+import com.merxury.blocker.core.sdkhook.contract.SdkHookContract
 import com.merxury.blocker.core.ui.coil.ApkIcon
-import com.merxury.blocker.core.ui.component.ComponentRow
 import com.merxury.blocker.core.ui.component.ComponentRowActions
 import com.merxury.blocker.core.ui.control.AccessMessageSnackbar
 import com.merxury.blocker.core.ui.control.ControlMessageSnackbar
 import com.merxury.blocker.core.ui.control.text
 import com.merxury.blocker.feature.appdetail.api.R.string
 import com.merxury.blocker.feature.appdetail.impl.bottomsheet.ComponentSortBottomSheetRoute
-import com.merxury.blocker.feature.appdetail.impl.componentdetail.ComponentDetailDialog
+import com.merxury.blocker.feature.appdetail.impl.sdk.SdkHookStatusDialog
 import com.merxury.blocker.feature.appdetail.impl.ui.TopBarActions
 import com.merxury.blocker.feature.appdetail.impl.ui.needsAccess
 import com.merxury.blocker.feature.appdetail.impl.ui.text
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import com.merxury.blocker.core.rule.R.string as ruleString
 import com.merxury.blocker.core.ui.R.string as uiString
 
@@ -84,10 +88,12 @@ fun AppDetailScreen(
 ) {
     val header by headerViewModel.uiState.collectAsStateWithLifecycle()
     val list by listViewModel.uiState.collectAsStateWithLifecycle()
-    val searchQuery by listViewModel.searchQuery.collectAsStateWithLifecycle()
+    val vmSearchQuery by listViewModel.searchQuery.collectAsStateWithLifecycle()
+    // Keep typing synchronous in Compose state so CJK IME composition never lags behind StateFlow.
+    val isSearchOpen = vmSearchQuery != null
+    var searchQuery by remember(listViewModel, isSearchOpen) { mutableStateOf(vmSearchQuery) }
     val control by controlViewModel.uiState.collectAsStateWithLifecycle()
     KeepFreshWhileStarted(keepFresh = listViewModel::keepFresh, refresh = listViewModel::refresh)
-    var detailOf by rememberSaveable { mutableStateOf<String?>(null) }
     var showSortSheet by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
@@ -102,16 +108,26 @@ fun AppDetailScreen(
         onControlMessageConsume = controlViewModel::onMessageShown,
         onGrantAccess = listViewModel::grantAccess,
         onRuleWorkConsume = headerViewModel::onRuleWorkShown,
-        onShareConsume = headerViewModel::onShareHandled,
+        onForceStopApp = listViewModel::forceStopApp,
     )
     SeedColor(icon = header.app?.icon.takeIf { header.useDynamicColor }, updateIconThemingState = updateIconThemingState)
-    val topBarActions = rememberTopBarActions(headerViewModel, listViewModel, controlViewModel, onBackClick, { showSortSheet = true }) {
+    val topBarActions = rememberTopBarActions(
+        headerViewModel = headerViewModel,
+        listViewModel = listViewModel,
+        controlViewModel = controlViewModel,
+        onBackClick = onBackClick,
+        onSearch = { query ->
+            searchQuery = query
+            listViewModel.search(query)
+        },
+        onSortClick = { showSortSheet = true },
+    ) {
         val app = header.app
         if (app == null || !context.launchApp(app, header.launch)) {
             scope.launch { snackbarHostState.showSnackbar(cannotLaunch, duration = SnackbarDuration.Short, withDismissAction = true) }
         }
     }
-    val rowActions = rememberRowActions(listViewModel, controlViewModel, { detailOf = it.id.className }) { text ->
+    val rowActions = rememberRowActions(listViewModel, controlViewModel) { text ->
         scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(text, text))) }
     }
     val actions = rememberAppDetailActions(
@@ -134,9 +150,28 @@ fun AppDetailScreen(
         rowActions = rowActions,
         actions = actions,
     )
-    detailOf?.let { name -> ComponentDetailDialog(componentName = name, dismissHandler = { detailOf = null }) }
     if (showSortSheet) {
         ComponentSortBottomSheetRoute(dismissHandler = { showSortSheet = false })
+    }
+    list.sdkHookDialog?.let { dialog ->
+        val appLabel = header.app?.label?.takeIf { it.isNotBlank() }
+            ?: stringResource(string.feature_appdetail_api_sdk_hook_this_app)
+        SdkHookStatusDialog(
+            dialog = dialog,
+            appLabel = appLabel,
+            onDismiss = listViewModel::dismissSdkHookDialog,
+            onOpenDownload = {
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, SdkHookContract.RELEASES_URL.toUri())
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                } catch (e: ActivityNotFoundException) {
+                    Timber.w(e, "No browser available to open %s", SdkHookContract.RELEASES_URL)
+                }
+            },
+            onRecheck = listViewModel::recheckHookExtension,
+        )
     }
 }
 
@@ -171,10 +206,12 @@ private fun rememberTopBarActions(
     listViewModel: ComponentListViewModel,
     controlViewModel: ComponentControlViewModel,
     onBackClick: () -> Unit,
+    onSearch: (String) -> Unit,
     onSortClick: () -> Unit,
     onLaunchApp: () -> Unit,
 ): TopBarActions {
     val currentBack by rememberUpdatedState(onBackClick)
+    val currentSearch by rememberUpdatedState(onSearch)
     val currentSort by rememberUpdatedState(onSortClick)
     val currentLaunch by rememberUpdatedState(onLaunchApp)
     return remember(headerViewModel, listViewModel, controlViewModel) {
@@ -184,7 +221,7 @@ private fun rememberTopBarActions(
             onBack = { currentBack() },
             onLaunchApp = { currentLaunch() },
             onSearchModeChange = listViewModel::setSearchMode,
-            onSearch = listViewModel::search,
+            onSearch = { currentSearch(it) },
             onBlockAllInTab = { controlViewModel.blockAll(page()) },
             onEnableAllInTab = { controlViewModel.enableAll(page()) },
             onSortClick = { currentSort() },
@@ -192,8 +229,6 @@ private fun rememberTopBarActions(
             onSelectAll = listViewModel::toggleSelectAllInTab,
             onBlockSelected = { controlViewModel.blockAll(takeSelected()) },
             onEnableSelected = { controlViewModel.enableAll(takeSelected()) },
-            onShareAppRules = headerViewModel::shareAppRules,
-            onShareAllRules = headerViewModel::shareAllRules,
         )
     }
 }
@@ -203,17 +238,13 @@ private fun rememberTopBarActions(
 internal fun rememberRowActions(
     listViewModel: ComponentListViewModel,
     controlViewModel: ComponentControlViewModel,
-    showDetail: (ComponentRow) -> Unit,
     copy: (String) -> Unit,
 ): ComponentRowActions {
-    val currentShowDetail by rememberUpdatedState(showDetail)
     val currentCopy by rememberUpdatedState(copy)
     return remember(listViewModel, controlViewModel) {
         ComponentRowActions(
             onSwitch = { row, enabled -> controlViewModel.setEnabled(row.id, enabled) },
             onSwitchSettled = { row, request -> controlViewModel.onSwitchSettled(row.id, request) },
-            onClick = { currentShowDetail(it) },
-            onEditDescription = { currentShowDetail(it) },
             onToggleSelected = { listViewModel.toggleSelected(it.id) },
             onStopService = { listViewModel.stopService(it.id) },
             onLaunchActivity = { listViewModel.launchActivity(it.id) },
@@ -250,6 +281,8 @@ private fun rememberAppDetailActions(
             navigateToRuleDetail = { currentRuleDetail(it) },
             onBlockAllInRule = { rule -> controlViewModel.blockAll(rule.rows.map { it.id }) },
             onEnableAllInRule = { rule -> controlViewModel.enableAll(rule.rows.map { it.id }) },
+            onToggleSdkInit = listViewModel::toggleSdkInit,
+            onRecheckHookExtension = listViewModel::recheckHookExtension,
         )
     }
 }
@@ -269,14 +302,30 @@ internal fun ScreenMessages(
     onControlMessageConsume: (Long) -> Unit,
     onGrantAccess: () -> Unit,
     onRuleWorkConsume: () -> Unit,
-    onShareConsume: () -> Unit,
+    onForceStopApp: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val restartMessage = list.message as? ListMessage.SdkHookRestartRequired
+    val restartText = restartMessage?.text()
+    val forceStopLabel = stringResource(string.feature_appdetail_api_sdk_hook_force_stop)
+    LaunchedEffect(restartMessage) {
+        if (restartMessage != null && restartText != null) {
+            val result = snackbarHostState.showSnackbar(
+                message = restartText,
+                actionLabel = if (restartMessage.canForceStop) forceStopLabel else null,
+                duration = SnackbarDuration.Long,
+                withDismissAction = true,
+            )
+            onListMessageConsume()
+            if (result == SnackbarResult.ActionPerformed) {
+                onForceStopApp()
+            }
+        }
+    }
+    val standardListMessage = list.message.takeUnless { it is ListMessage.SdkHookRestartRequired }
     AccessMessageSnackbar(
-        key = list.message,
-        text = list.message?.text(),
-        needsAccess = list.message?.needsAccess == true,
+        key = standardListMessage,
+        text = standardListMessage?.text(),
+        needsAccess = standardListMessage?.needsAccess == true,
         snackbarHostState = snackbarHostState,
         onShow = onListMessageConsume,
         onGrantAccess = onGrantAccess,
@@ -296,14 +345,6 @@ internal fun ScreenMessages(
             snackbarHostState.showSnackbar(ruleWorkText, duration = SnackbarDuration.Short, withDismissAction = true)
             onRuleWorkConsume()
         }
-    }
-    LaunchedEffect(header.sharedRules) {
-        val rules = header.sharedRules ?: return@LaunchedEffect
-        // Consumed at once so the chooser never opens twice; the error is told outside this effect,
-        // which consuming ends.
-        val error = context.shareRules(rules)
-        onShareConsume()
-        if (error != null) scope.launch { snackbarHostState.showSnackbar(error) }
     }
 }
 

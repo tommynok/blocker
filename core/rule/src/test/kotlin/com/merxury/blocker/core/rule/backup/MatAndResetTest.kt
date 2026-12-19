@@ -48,8 +48,22 @@ class MatAndResetTest {
     private val components = FakeComponentStatusRepository()
     private val userData = TestUserDataRepository()
     private val channel = FakePrivilegedChannel()
-    private val mat = MatRuleImporter(installedApps, components, channel, userData, fakeOperationRecorder())
+    private val mat = MatRuleImporter(installedApps, components, channel, userData, fakeOperationRecorder(), { emptySet() })
     private val reset = PackageManagerReset(components, channel, FakePmBlockRecordSeeder(), fakeOperationRecorder())
+
+    @Test
+    fun givenSyncAdapter_whenImportingMat_thenOnlyFirewallBlocksAreSkipped() = runTest {
+        val guarded = MatRuleImporter(installedApps, components, channel, userData, fakeOperationRecorder()) { setOf(SYNC.id) }
+        installedApps.sendApps(listOf(installedApp()))
+        components.sendComponents(OWNER, listOf(status(SYNC)))
+        userData.setControllerType(ControllerType.IFW)
+        val result = guarded.import(listOf(SYNC.id.flatten()), OWNER)
+        assertThat(result.summary.skipped).containsExactly(SkipReason.SYNC_ADAPTER, 1)
+        assertThat(components.requests).isEmpty()
+        userData.setControllerType(ControllerType.PM)
+        guarded.import(listOf(SYNC.id.flatten()), OWNER)
+        assertThat(components.requests.single().components).containsExactly(SYNC)
+    }
 
     @Test
     fun givenProtectedComponent_whenImportingMat_thenItCountsAsSkippedAndWorkSucceeds() = runTest {
@@ -183,8 +197,8 @@ class MatAndResetTest {
         val result = reset.reset(OWNER)
 
         assertThat(components.requests).containsExactly(
-            ControlRequest(OWNER, listOf(BOOT), ControlGoal.UNBLOCK, setOf(ControlLayer.PACKAGE_MANAGER)),
-            ControlRequest(OWNER, listOf(locked, other), ControlGoal.UNBLOCK, setOf(ControlLayer.PACKAGE_MANAGER)),
+            ControlRequest(OWNER, listOf(BOOT), ControlGoal.UNBLOCK, setOf(ControlLayer.PACKAGE_MANAGER), expectedPm = PmSetting.DISABLED),
+            ControlRequest(OWNER, listOf(locked, other), ControlGoal.UNBLOCK, setOf(ControlLayer.PACKAGE_MANAGER), expectedPm = PmSetting.DISABLED),
         ).inOrder()
         assertThat(result.summary.applied).isEqualTo(2)
         assertThat(result.summary.failed).containsExactly(reason, 1)
@@ -202,7 +216,9 @@ class MatAndResetTest {
 
         val result = reset.reset(OWNER)
 
-        assertThat(components.requests).containsExactly(ControlRequest(OWNER, listOf(BOOT), ControlGoal.UNBLOCK, setOf(ControlLayer.PACKAGE_MANAGER)))
+        assertThat(components.requests).containsExactly(
+            ControlRequest(OWNER, listOf(BOOT), ControlGoal.UNBLOCK, setOf(ControlLayer.PACKAGE_MANAGER), expectedPm = PmSetting.DISABLED),
+        )
         assertThat(result.summary.applied).isEqualTo(1)
         assertThat(components.allComponents(OWNER).first().map { it.declaration to it.state.pm }).containsExactly(
             BOOT to PmSetting.DEFAULT,
@@ -263,5 +279,32 @@ class MatAndResetTest {
         components.refreshFailure = ReadFailure.UserNotReachable(WORK)
 
         assertThat(reset.reset(WORK)).isEqualTo(RuleRunResult.Failed(FailureReason.NO_PRIVILEGE))
+    }
+
+    @Test
+    fun givenResetOutcomeSkippedWithStateNotConfirmed_whenResettingPm_thenCountsAsFailureNotProtectedComponent() = runTest {
+        components.sendComponents(OWNER, listOf(status(BOOT, pm = PmSetting.DISABLED)))
+        components.recorded += ComponentKey(BOOT.id, OWNER)
+        components.controlEvents = {
+            listOf(
+                ControlEvent.PackageDone(
+                    APP,
+                    listOf(
+                        ComponentOutcome(
+                            ComponentKey(BOOT.id, OWNER),
+                            ControlState(PmSetting.DISABLED, IfwBlock.NOT_BLOCKED),
+                            ControlResult.SKIPPED,
+                            mapOf(ControlLayer.PACKAGE_MANAGER to ControlFailure.StateNotConfirmed),
+                        ),
+                    ),
+                ),
+                ControlEvent.Finished(achieved = 0, partial = 0, failed = 0, skipped = 1),
+            )
+        }
+
+        val result = reset.reset(OWNER)
+
+        assertThat(result.summary.failed).containsExactly(FailureReason.SYSTEM_ERROR, 1)
+        assertThat(result.summary.skipped).isEmpty()
     }
 }

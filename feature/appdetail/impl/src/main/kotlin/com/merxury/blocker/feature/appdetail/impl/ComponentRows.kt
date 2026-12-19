@@ -16,7 +16,9 @@
 
 package com.merxury.blocker.feature.appdetail.impl
 
+import com.merxury.blocker.core.data.device.SdkCodeResult
 import com.merxury.blocker.core.data.device.SelectedUserRepository
+import com.merxury.blocker.core.data.sdkhook.evaluateSdkHookEligibility
 import com.merxury.blocker.core.model.ComponentType
 import com.merxury.blocker.core.model.component.AppKey
 import com.merxury.blocker.core.model.component.UserId
@@ -25,6 +27,8 @@ import com.merxury.blocker.core.model.preference.ComponentShowPriority
 import com.merxury.blocker.core.model.preference.ComponentSorting
 import com.merxury.blocker.core.model.preference.SortingOrder
 import com.merxury.blocker.core.model.preference.UserPreferenceData
+import com.merxury.blocker.core.model.sdk.SdkHookEligibility
+import com.merxury.blocker.core.model.sdk.SdkMatch
 import com.merxury.blocker.core.ui.TabState
 import com.merxury.blocker.core.ui.component.ComponentRow
 import com.merxury.blocker.feature.appdetail.api.navigation.AppDetailTabs
@@ -75,7 +79,109 @@ internal fun AppComponents.matching(keywords: List<String>): AppComponents {
 internal fun matchedRules(rules: List<GeneralRule>, rows: List<ComponentRow>): List<MatchedRule> = rules.mapNotNull { rule ->
     val matched = rows.filter { row -> rule.searchKeyword.any { row.id.className.contains(it, ignoreCase = true) } }
     if (matched.isEmpty()) return@mapNotNull null
-    MatchedRule(id = rule.id, title = rule.name, icon = rule.iconUrl?.let(::File), rows = matched)
+    MatchedRule(key = "rule:${rule.id}", ruleId = rule.id, title = rule.name, icon = rule.iconUrl?.let(::File), rows = matched)
+}
+
+/**
+ * Reconciles dynamic [scan] results with live [rows] and optional [rules] metadata.
+ *
+ * Falls back to [matchedRules] when dynamic scanning is unavailable. Otherwise lists each
+ * identified SDK product with its declared exclusive and shared components, enriched with
+ * localized name, icon, and rule-detail link when [com.merxury.blocker.core.model.sdk.SdkRule.ruleId]
+ * matches an installed general rule. Any unclaimed keyword-matched components belonging to the
+ * same general rule are merged onto that product card; remaining general rules follow below.
+ */
+internal fun matchedSdks(
+    scan: SdkCodeResult,
+    rules: List<GeneralRule>,
+    rows: List<ComponentRow>,
+): List<MatchedRule> {
+    if (scan !is SdkCodeResult.Scanned) {
+        val reserved = scan.reservedComponentClasses
+        val unreservedRows = if (reserved.isEmpty()) rows else rows.filterNot { it.id.className in reserved }
+        return matchedRules(rules, unreservedRows)
+    }
+    val rowsByKey = rows.associateBy { it.id.className to it.type }
+    val rulesById = rules.associateBy { it.id }
+    val catalogReserved = scan.reservedComponentClasses
+    val extraClaimed = mutableSetOf<String>()
+    val rawMatches = scan.matches.map { match ->
+        val exclusive = match.components
+            .distinctBy { it.key.id }
+            .mapNotNull { rowsByKey[it.key.id.className to it.type] }
+        val exclusiveIds = exclusive.mapTo(mutableSetOf()) { it.id }
+        val shared = match.sharedComponents
+            .distinctBy { it.key.id }
+            .filterNot { it.key.id in exclusiveIds }
+            .mapNotNull { rowsByKey[it.key.id.className to it.type] }
+        match.components.forEach { extraClaimed += it.key.id.className }
+        match.sharedComponents.forEach { extraClaimed += it.key.id.className }
+        (match.rule.components + match.rule.sharedComponents).forEach { extraClaimed += it.substringAfterLast(':') }
+        RawSdkMatch(match, exclusive, shared)
+    }
+    val declaredComponents = scan.declaredComponents
+    val supplementalRules = matchedRules(
+        rules,
+        rows.filter { row ->
+            row.id.className !in catalogReserved &&
+                row.id.className !in extraClaimed &&
+                (declaredComponents == null || row.manifestFact() in declaredComponents)
+        },
+    )
+    val allLinkedRuleIds = rawMatches.mapNotNullTo(mutableSetOf()) { it.match.rule.ruleId }
+    val readableLinkedRuleIds = rawMatches
+        .filter { it.metadataReadable }
+        .mapNotNullTo(mutableSetOf()) { it.match.rule.ruleId }
+    val supplementalByRuleId = supplementalRules
+        .filter { it.ruleId != null && it.ruleId in readableLinkedRuleIds }
+        .associateBy { checkNotNull(it.ruleId) }
+    val scanHookReady = scan.startupScanned &&
+        scan.runtimeTargetIdentity != null &&
+        !scan.targetSigners.isNullOrBlank()
+    val sdkItems = rawMatches.map { raw ->
+        val linked = raw.match.rule.ruleId?.let(rulesById::get)
+        val combinedRows = if (raw.metadataReadable) {
+            val mergedKeywordRows = raw.match.rule.ruleId?.let(supplementalByRuleId::get)?.rows.orEmpty()
+            val seenIds = (raw.exclusive + raw.shared).mapTo(mutableSetOf()) { it.id }
+            raw.exclusive + mergedKeywordRows.filterNot { it.id in seenIds }
+        } else {
+            emptyList()
+        }
+        MatchedRule(
+            key = "sdk:${raw.match.sdkId}",
+            ruleId = linked?.id,
+            title = linked?.name?.takeIf { it.isNotBlank() } ?: raw.match.rule.name ?: raw.match.sdkId,
+            icon = linked?.iconUrl?.let(::File),
+            rows = combinedRows,
+            sharedRows = raw.shared,
+            metadataReadable = raw.metadataReadable,
+            sdkId = raw.match.sdkId,
+            hookSupported = scanHookReady &&
+                evaluateSdkHookEligibility(raw.match) is SdkHookEligibility.Supported,
+        )
+    }.sortedWith(
+        compareByDescending<MatchedRule> { it.rows.isNotEmpty() || it.sharedRows.isNotEmpty() || it.hookSupported }
+            .thenBy { it.title.lowercase() }
+            .thenBy { it.key },
+    )
+    // Suppress independent keyword fallback cards for any linked SDK product already shown above,
+    // including unreadable ones whose manifest declarations could not be verified.
+    val remainingSupplemental = supplementalRules.filterNot { it.ruleId != null && it.ruleId in allLinkedRuleIds }
+    return sdkItems + remainingSupplemental
+}
+
+private fun ComponentRow.manifestFact(): String = "component:${type.name.lowercase()}:${id.className}"
+
+private data class RawSdkMatch(
+    val match: SdkMatch,
+    val exclusive: List<ComponentRow>,
+    val shared: List<ComponentRow>,
+) {
+    val hasUnresolvedDeclarations: Boolean
+        get() = exclusive.isEmpty() && shared.isEmpty() &&
+            (match.components.isNotEmpty() || match.sharedComponents.isNotEmpty())
+    val metadataReadable: Boolean
+        get() = match.metadataReadable && !hasUnresolvedDeclarations
 }
 
 /** Whether [this] tab lists rows that can be searched, sorted and selected. */
@@ -83,24 +189,41 @@ internal val AppDetailTabs.listsComponents: Boolean
     get() = this != AppDetailTabs.Info && this != AppDetailTabs.Sdk
 
 private val TAB_ORDER = listOf(
-    AppDetailTabs.Info,
+    AppDetailTabs.Sdk,
     AppDetailTabs.Receiver,
     AppDetailTabs.Service,
     AppDetailTabs.Activity,
     AppDetailTabs.Provider,
-    AppDetailTabs.Sdk,
+    AppDetailTabs.Info,
 )
 
+private val COMPONENT_TABS = TAB_ORDER.filter { it.listsComponents }
+
+/** Component tabs that have at least one declared component in this unfiltered set. */
+internal fun AppComponents.declaredTabs(): Set<AppDetailTabs> = COMPONENT_TABS.filterTo(mutableSetOf()) { of(it).isNotEmpty() }
+
 /**
- * The tabs to show: the app info always, a component tab while loading or when it has rows, and
- * the matched rules while loading or when there are any. [requested] is selected while shown,
- * otherwise the app info.
+ * The tabs to show: SDK first while loading or when matches exist, followed by each component tab
+ * while loading or when the app declares components of that type (even when an active search
+ * filters its rows to zero), and app info last (always present). [requested] is selected while
+ * shown; when [requested] is null, prefers the first component tab with matching rows; when
+ * [AppDetailTabs.Sdk] disappears after scanning, falls back to the first available component tab
+ * and then [AppDetailTabs.Info].
  */
-internal fun tabsOf(components: ComponentsUiState, rules: MatchedRulesUiState, requested: AppDetailTabs?): TabState<AppDetailTabs> {
+internal fun tabsOf(
+    components: ComponentsUiState,
+    rules: MatchedRulesUiState,
+    requested: AppDetailTabs?,
+    declaredComponentTabs: Set<AppDetailTabs>? = null,
+): TabState<AppDetailTabs> {
     val counts = buildMap {
         put(AppDetailTabs.Info, 1)
         if (components is ComponentsUiState.Loaded) {
-            TAB_ORDER.forEach { tab -> components.components.of(tab).size.takeIf { it > 0 }?.let { put(tab, it) } }
+            COMPONENT_TABS.forEach { tab ->
+                val size = components.components.of(tab).size
+                val exists = declaredComponentTabs?.let { tab in it } ?: (size > 0)
+                if (exists) put(tab, size)
+            }
         }
         if (rules is MatchedRulesUiState.Loaded && rules.rules.isNotEmpty()) put(AppDetailTabs.Sdk, rules.rules.size)
     }
@@ -111,6 +234,13 @@ internal fun tabsOf(components: ComponentsUiState, rules: MatchedRulesUiState, r
             else -> components is ComponentsUiState.Loading || tab in counts
         }
     }
-    val preferred = requested ?: visible.firstOrNull { it.listsComponents }
-    return TabState(items = visible, selectedItem = preferred?.takeIf { it in visible } ?: AppDetailTabs.Info, itemCount = counts)
+    val firstComponentWithMatches = visible.firstOrNull { it.listsComponents && (counts[it] ?: 0) > 0 }
+    val firstComponent = firstComponentWithMatches ?: visible.firstOrNull { it.listsComponents }
+    val selected = when {
+        requested == null -> firstComponent ?: AppDetailTabs.Info
+        requested in visible -> requested
+        requested == AppDetailTabs.Sdk -> firstComponent ?: AppDetailTabs.Info
+        else -> AppDetailTabs.Info
+    }
+    return TabState(items = visible, selectedItem = selected, itemCount = counts)
 }

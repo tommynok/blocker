@@ -85,14 +85,10 @@ class AppDetailScreenTest {
 
     private val switched = mutableListOf<Pair<String, Boolean>>()
     private val settled = mutableListOf<Pair<String, SwitchRequest>>()
-    private val opened = mutableListOf<String>()
-    private val edited = mutableListOf<String>()
     private val toggled = mutableListOf<String>()
     private val actions = ComponentRowActions(
         onSwitch = { row, enabled -> switched += row.id.simpleName to enabled },
         onSwitchSettled = { row, request -> settled += row.id.simpleName to request },
-        onClick = { opened += it.id.simpleName },
-        onEditDescription = { edited += it.id.simpleName },
         onToggleSelected = { toggled += it.id.simpleName },
     )
 
@@ -272,37 +268,15 @@ class AppDetailScreenTest {
 
         composeTestRule.onNodeWithText(text(uiString.core_ui_blocking_effect)).assertIsDisplayed()
         composeTestRule.onNodeWithText("The app can no longer be opened from the launcher.").assertIsDisplayed()
-        assertThat(opened).isEmpty()
     }
 
     @Test
-    fun givenComponentWithoutNotes_whenTapped_thenItsEditorOpens() {
-        show("AdActivity")
-
-        composeTestRule.onNodeWithText("AdActivity").performClick()
-
-        assertThat(opened).containsExactly("AdActivity")
-    }
-
-    @Test
-    fun givenComponent_whenEditDescriptionChosen_thenItsEditorOpens() {
-        show("MainActivity")
-
-        composeTestRule.onNodeWithText("MainActivity").performTouchInput { longClick() }
-        composeTestRule.onNodeWithText(text(uiString.core_ui_edit_description)).performClick()
-
-        assertThat(edited).containsExactly("MainActivity")
-        assertThat(opened).isEmpty()
-    }
-
-    @Test
-    fun givenSelectionMode_whenRowTapped_thenItIsSelectedInsteadOfOpened() {
+    fun givenSelectionMode_whenRowTapped_thenItIsSelected() {
         show("MainActivity", isSelectionMode = true)
 
         composeTestRule.onNodeWithText("MainActivity").performClick()
 
         assertThat(toggled).containsExactly("MainActivity")
-        assertThat(opened).isEmpty()
     }
 
     @Test
@@ -421,6 +395,103 @@ class AppDetailScreenTest {
 
         assertThat(searchModeChanges).containsExactly(false)
         assertThat(backClicks).isEqualTo(0)
+    }
+
+    @Test
+    fun givenSearchOnComponentTab_whenFilteredToZeroMatches_thenSearchFieldStaysDisplayedAndNoTabChangeReported() {
+        val selectedTabs = mutableListOf<AppDetailTabs>()
+        var searchQuery by mutableStateOf("")
+        var listState by mutableStateOf(
+            ComponentListUiState(
+                tabs = TabState(
+                    items = listOf(AppDetailTabs.Info, AppDetailTabs.Service, AppDetailTabs.Activity, AppDetailTabs.Sdk),
+                    selectedItem = AppDetailTabs.Service,
+                    itemCount = mapOf(
+                        AppDetailTabs.Info to 1,
+                        AppDetailTabs.Service to previewServiceRows.size,
+                        AppDetailTabs.Activity to previewActivityRows.size,
+                        AppDetailTabs.Sdk to 1,
+                    ),
+                ),
+                components = ComponentsUiState.Loaded(previewComponents),
+                matchedRules = MatchedRulesUiState.Loaded(previewMatchedRules),
+            ),
+        )
+        composeTestRule.setContent {
+            BlockerTheme {
+                AppDetailContent(
+                    header = AppHeaderUiState(app = previewHeaderApp),
+                    list = listState,
+                    control = ControlUiState(),
+                    searchQuery = searchQuery,
+                    actions = AppDetailActions(onSelectTab = { selectedTabs += it }),
+                )
+            }
+        }
+
+        composeTestRule.runOnIdle {
+            searchQuery = "p'u's'h"
+            listState = listState.copy(
+                tabs = listState.tabs.copy(
+                    itemCount = mapOf(
+                        AppDetailTabs.Info to 1,
+                        AppDetailTabs.Service to 0,
+                        AppDetailTabs.Activity to 0,
+                        AppDetailTabs.Sdk to 1,
+                    ),
+                ),
+                components = ComponentsUiState.Loaded(AppComponents()),
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("BlockerSearchTextField").assertIsDisplayed()
+        assertThat(selectedTabs).isEmpty()
+    }
+
+    @Test
+    fun givenComponentTab_whenTabsShrinkToInfoAndSdk_thenDoesNotReportSpuriousSdkSelection() {
+        val selectedTabs = mutableListOf<AppDetailTabs>()
+        var listState by mutableStateOf(
+            ComponentListUiState(
+                tabs = TabState(
+                    items = listOf(AppDetailTabs.Info, AppDetailTabs.Service, AppDetailTabs.Activity, AppDetailTabs.Sdk),
+                    selectedItem = AppDetailTabs.Activity,
+                    itemCount = mapOf(
+                        AppDetailTabs.Info to 1,
+                        AppDetailTabs.Service to previewServiceRows.size,
+                        AppDetailTabs.Activity to previewActivityRows.size,
+                        AppDetailTabs.Sdk to 1,
+                    ),
+                ),
+                components = ComponentsUiState.Loaded(previewComponents),
+                matchedRules = MatchedRulesUiState.Loaded(previewMatchedRules),
+            ),
+        )
+        composeTestRule.setContent {
+            BlockerTheme {
+                AppDetailContent(
+                    header = AppHeaderUiState(app = previewHeaderApp),
+                    list = listState,
+                    control = ControlUiState(),
+                    actions = AppDetailActions(onSelectTab = { selectedTabs += it }),
+                )
+            }
+        }
+
+        composeTestRule.runOnIdle {
+            listState = listState.copy(
+                tabs = TabState(
+                    items = listOf(AppDetailTabs.Info, AppDetailTabs.Sdk),
+                    selectedItem = AppDetailTabs.Info,
+                    itemCount = mapOf(AppDetailTabs.Info to 1, AppDetailTabs.Sdk to 1),
+                ),
+                components = ComponentsUiState.Loaded(AppComponents()),
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        assertThat(selectedTabs).isEmpty()
     }
 
     @Test
@@ -599,6 +670,81 @@ class AppDetailScreenTest {
         showText { ControlMessage.BatchDone(notChanged = 2).text() }
 
         composeTestRule.onNodeWithText(plural(uiPlurals.core_ui_operation_completed_with_failures, 2)).assertIsDisplayed()
+    }
+
+    @Test
+    fun givenDynamicSdksWithSharedAndCodeOnlyEntries_whenExpanded_thenShowsSharedSectionAndBlocksExclusiveOnly() {
+        val blocked = mutableListOf<MatchedRule>()
+        val sdkWithShared = MatchedRule(
+            key = "sdk:example.ads",
+            ruleId = null,
+            title = "Example Ads SDK",
+            icon = null,
+            rows = listOf(row("AdActivity")),
+            sharedRows = listOf(row("PushService")),
+        )
+        val codeOnlySdk = MatchedRule(
+            key = "sdk:example.analytics",
+            ruleId = null,
+            title = "Example Analytics",
+            icon = null,
+            rows = emptyList(),
+        )
+        composeTestRule.setContent {
+            BlockerTheme {
+                com.merxury.blocker.feature.appdetail.impl.sdk.SdkContent(
+                    data = MatchedRulesUiState.Loaded(listOf(sdkWithShared, codeOnlySdk)),
+                    inBatch = emptySet(),
+                    switches = emptyMap(),
+                    actions = actions,
+                    onBlockAll = { blocked += it },
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Example Ads SDK").assertIsDisplayed()
+        composeTestRule.onNodeWithText(
+            "${text(uiString.core_ui_matched, 1, 1, 0)} · ${plural(plurals.feature_appdetail_api_sdk_shared_components_count, 1)}",
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Example Analytics").assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(string.feature_appdetail_api_sdk_metadata_unreadable)).assertDoesNotExist()
+
+        composeTestRule.onNodeWithText("Example Ads SDK").performClick()
+        composeTestRule.onNodeWithText("AdActivity").assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(string.feature_appdetail_api_sdk_shared_components)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("PushService").assertIsDisplayed()
+
+        composeTestRule.onNodeWithContentDescription(text(uiString.core_ui_more_menu)).performClick()
+        composeTestRule.onNodeWithText(text(uiString.core_ui_open_rule_detail)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(text(uiString.core_ui_block_all_components)).performClick()
+
+        assertThat(blocked).containsExactly(sdkWithShared)
+        assertThat(blocked.single().rows.map { it.id.simpleName }).containsExactly("AdActivity")
+    }
+
+    @Test
+    fun givenUnreadableSdkMetadata_whenShown_thenExplainsComponentListIsUnreadable() {
+        val unreadableSdk = MatchedRule(
+            key = "sdk:example.unreadable",
+            ruleId = null,
+            title = "Unreadable SDK",
+            icon = null,
+            rows = emptyList(),
+            metadataReadable = false,
+        )
+        composeTestRule.setContent {
+            BlockerTheme {
+                com.merxury.blocker.feature.appdetail.impl.sdk.SdkContent(
+                    data = MatchedRulesUiState.Loaded(listOf(unreadableSdk)),
+                    inBatch = emptySet(),
+                    switches = emptyMap(),
+                    actions = actions,
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Unreadable SDK").assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(string.feature_appdetail_api_sdk_metadata_unreadable)).assertIsDisplayed()
     }
 
     private fun plural(id: Int, count: Int) = composeTestRule.activity.resources.getQuantityString(id, count, count)

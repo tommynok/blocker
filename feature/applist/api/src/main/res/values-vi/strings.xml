@@ -16,7 +16,6 @@
   -->
 <resources>
     <string name="feature_applist_api_sort_menu">Thứ tự sắp xếp</string>
-    <string name="feature_applist_api_app_slimming">Tinh gọn ứng dụng</string>
     <string name="feature_applist_api_settings">Cài đặt</string>
     <string name="feature_applist_api_support_and_feedback">Hỗ trợ và góp ý</string>
 <string name="feature_applist_api_no_applications_to_display">Không có ứng dụng nào để hiện</string>
@@ -33,4 +32,10 @@
     <string name="feature_applist_api_running_apps">Ứng dụng đang chạy</string>
     <string name="feature_applist_api_disabled_apps">Ứng dụng đã vô hiệu hóa</string>
     <string name="feature_applist_api_load_failed">Không thể tải danh sách ứng dụng. Kéo xuống để thử lại.</string>
+    <string name="feature_applist_api_sync_blocked">Quy tắc chặn đồng bộ hoá tài khoản</string>
+    <string name="feature_applist_api_review_sync_blocks">Một số thiết bị có thể liên tục khởi động lại khi bạn mở khoá. Nhấn để xem các quy tắc này.</string>
+    <string name="feature_applist_api_sync_block_detail">Việc bỏ chặn trong Intent Firewall ảnh hưởng đến tất cả người dùng và hồ sơ công việc. Các chế độ cài đặt của trình quản lý gói vẫn giữ nguyên.</string>
+    <string name="feature_applist_api_all_sync">Tất cả dịch vụ đồng bộ hoá tài khoản</string>
+    <string name="feature_applist_api_unblock_sync">Bỏ chặn</string>
+    <string name="feature_applist_api_sync_unblock_failed">Không thể bỏ chặn tất cả dịch vụ đồng bộ hoá. Kiểm tra quyền root rồi thử lại.</string>
 </resources>

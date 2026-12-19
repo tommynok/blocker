@@ -25,6 +25,12 @@ https://t.me/blockerandroid
 2. 易于使用，界面直观。
 3. 兼容多种方法禁用。
 
+## 规则与组件库
+
+Blocker 通过 [blocker-catalog](https://github.com/lihenggui/blocker-catalog) 识别应用内包含的第三方 SDK，并展示组件说明与禁用建议。规则库会在应用内自动更新，新增 SDK 支持或组件说明时无需升级客户端。
+
+如果你发现尚未收录的 SDK，或希望补充、修正组件说明，可以直接前往 [blocker-catalog](https://github.com/lihenggui/blocker-catalog) 提交 Issue 或 Pull Request（支持手动编辑，也支持使用 AI 编程助手辅助分析，详见仓库内的[贡献指南](https://github.com/lihenggui/blocker-catalog/blob/main/CONTRIBUTING.md)）。
+
 ## 三种控制模式介绍
 ### PM模式
 PM是Package Manager的简写，译为软件包管理器。其由Android操作系统提供，主要用于查询手机上已安装的应用详细信息、进行管理操作。其提供一个```setComponentEnabledSetting(ComponentName, int, int)```的接口，应用程序可以调用此接口来对自身组件进行状态控制。在正常模式下，调用此接口无法对第三方应用进行操控，对非本应用进行组件控制需要有signature等级的权限。
@@ -49,6 +55,12 @@ Android下发起的每一个启动应用组件的意图(Intent)， 都需要经�
 基于安全考虑，只有拥有System权限的系统应用才可以直接读取修改配置文件所在目录，第三方应用程序无法读取改写过滤规则。
 
 意图防火墙无法针对单个广播接收器拦截隐式广播，因此 IFW 模式通过 PackageManager 禁用广播接收器。应用可以检测到这一禁用状态。
+
+#### 账号同步服务
+
+用意图防火墙阻止账号同步服务后，部分设备可能在解锁时反复重启。单独阻止这类服务时，Blocker 会请你确认。批量阻止或导入规则时，Blocker 会跳过识别出的账号同步服务。如果必须原样恢复的自定义 XML 文件中包含这类阻止规则，Blocker 会跳过整个文件。
+
+当 Blocker 有权读取意图防火墙规则时，如果发现无条件阻止账号同步的规则，会在应用列表中提示。你可以在这里查看相关规则并解除阻止。此操作会影响所有用户和工作资料，PackageManager 的设置保持不变。
 
 #### IFW相比于PM的优点
 IFW是防火墙，新增/删除防火墙规则对组件状态无影响。程序探测的组件状态是启用，但是就是无法启动该组件。

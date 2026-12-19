@@ -33,7 +33,6 @@
     <string name="core_ui_no_components">Pas de composants</string>
     <string name="core_ui_matched">%1$d correspond, %2$d bloqués, %3$d activés.</string>
     <string name="core_ui_description">Description</string>
-    <string name="core_ui_edit_description">Modifier la description</string>
     <string name="core_ui_blocking_effect">Effet du blocage</string>
     <string name="core_ui_applicable_application">Application applicable</string>
     <string name="core_ui_loading">Chargement</string>
@@ -120,4 +119,6 @@
     </plurals>
     <string name="core_ui_reason_shizuku_shell">Shizuku fonctionne avec les autorisations ADB. Démarrez Shizuku avec l’accès root, puis réessayez.</string>
     <string name="core_ui_firewall_self_block_refused">Blocker ne peut pas bloquer ses propres composants via IFW, car les règles IFW s’appliquent à tous les utilisateurs, y compris à l’instance de Blocker en cours d’utilisation.</string>
+    <string name="core_ui_system_import_title">Importer les règles des applications système ?</string>
+    <string name="core_ui_system_import_message">Les règles importées risquent de bloquer des composants nécessaires au démarrage d’Android. Vérifiez la sauvegarde avant de continuer.</string>
 </resources>

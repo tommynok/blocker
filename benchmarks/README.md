@@ -18,11 +18,6 @@ graph TB
       :feature:applist:api[api]:::android-library
       :feature:applist:impl[impl]:::android-library
     end
-    subgraph :feature:debloater
-      direction TB
-      :feature:debloater:api[api]:::android-library
-      :feature:debloater:impl[impl]:::android-library
-    end
     subgraph :feature:generalrule
       direction TB
       :feature:generalrule:api[api]:::android-library
@@ -79,6 +74,7 @@ graph TB
     :core:network[network]:::android-library
     :core:provider[provider]:::android-library
     :core:rule[rule]:::android-library
+    :core:sdk-hook-contract[sdk-hook-contract]:::jvm-library
     :core:system[system]:::android-library
     :core:ui[ui]:::android-library
     :core:wake[wake]:::android-library
@@ -90,6 +86,7 @@ graph TB
   :app-compose -.-> :core:common
   :app-compose -.-> :core:data
   :app-compose -.-> :core:designsystem
+  :app-compose -.-> :core:domain
   :app-compose -.-> :core:model
   :app-compose -.-> :core:navigation
   :app-compose -.-> :core:network
@@ -100,8 +97,6 @@ graph TB
   :app-compose -.-> :feature:appdetail:impl
   :app-compose -.-> :feature:applist:api
   :app-compose -.-> :feature:applist:impl
-  :app-compose -.-> :feature:debloater:api
-  :app-compose -.-> :feature:debloater:impl
   :app-compose -.-> :feature:generalrule:api
   :app-compose -.-> :feature:generalrule:impl
   :app-compose -.-> :feature:history:api
@@ -130,6 +125,7 @@ graph TB
   :core:data -.-> :core:ifw-api
   :core:data --> :core:model
   :core:data -.-> :core:network
+  :core:data -.-> :core:sdk-hook-contract
   :core:data -.-> :core:system
   :core:data -.-> :core:wake
   :core:database --> :core:model
@@ -166,6 +162,7 @@ graph TB
   :feature:appdetail:impl -.-> :core:designsystem
   :feature:appdetail:impl -.-> :core:domain
   :feature:appdetail:impl -.-> :core:rule
+  :feature:appdetail:impl -.-> :core:sdk-hook-contract
   :feature:appdetail:impl -.-> :core:ui
   :feature:appdetail:impl -.-> :feature:appdetail:api
   :feature:appdetail:impl -.-> :feature:ruledetail:api
@@ -179,13 +176,6 @@ graph TB
   :feature:applist:impl -.-> :feature:appdetail:api
   :feature:applist:impl -.-> :feature:applist:api
   :feature:applist:impl -.-> :feature:settings:api
-  :feature:debloater:api --> :core:navigation
-  :feature:debloater:impl -.-> :core:component-controller
-  :feature:debloater:impl -.-> :core:data
-  :feature:debloater:impl -.-> :core:designsystem
-  :feature:debloater:impl -.-> :core:domain
-  :feature:debloater:impl -.-> :core:ui
-  :feature:debloater:impl -.-> :feature:debloater:api
   :feature:generalrule:api --> :core:navigation
   :feature:generalrule:impl -.-> :core:component-controller
   :feature:generalrule:impl -.-> :core:data

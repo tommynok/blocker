@@ -10,7 +10,7 @@ import com.merxury.blocker.core.model.CatalogState
 import com.merxury.blocker.core.model.preference.RuleServerProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -27,6 +27,7 @@ interface CatalogRepository {
 sealed interface CatalogInstallResult {
     data class Installed(val state: CatalogState) : CatalogInstallResult
     data object SkippedNotNewer : CatalogInstallResult
+    data object InsufficientMemory : CatalogInstallResult
     data class Rejected(val reason: String) : CatalogInstallResult
 }
 
@@ -35,18 +36,21 @@ sealed interface CatalogUpdateResult {
     data object UpToDate : CatalogUpdateResult
     data class Failed(val reason: Reason, val detail: String) : CatalogUpdateResult
 
-    enum class Reason { NETWORK, INVALID_DATA, LOCAL_STORAGE }
+    enum class Reason { NETWORK, INVALID_DATA, LOCAL_STORAGE, INSUFFICIENT_MEMORY }
 }
 
 internal class LocalCatalogRepository @Inject constructor(
     private val dao: CatalogDao,
     private val installer: CatalogInstaller,
     private val bundled: BundledCatalogSource,
-    private val icons: CatalogIcons,
+    private val storage: CatalogStorage,
     @Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
     private val downloader: CatalogDownloader,
 ) : CatalogRepository {
-    override val catalogState: Flow<CatalogState?> = dao.observeState().map { state ->
+    override val catalogState: Flow<CatalogState?> = combine(
+        dao.observeState(),
+        installer.repairVersion,
+    ) { state, _ ->
         state?.let { CatalogState(it.format, it.sequence, it.sourceCommit, it.publishedAt) }
     }
 
@@ -56,6 +60,6 @@ internal class LocalCatalogRepository @Inject constructor(
 
     override suspend fun iconFile(path: String, sequence: Long?): File? = withContext(ioDispatcher) {
         val installedSequence = sequence ?: dao.readState()?.sequence ?: return@withContext null
-        icons.resolve(installedSequence, path)
+        storage.resolve(installedSequence, path)
     }
 }

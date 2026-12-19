@@ -16,34 +16,46 @@
 
 package com.merxury.blocker.core.data.di
 
+import com.merxury.blocker.core.data.device.ActivityManifestRepository
 import com.merxury.blocker.core.data.device.AppManifestReader
 import com.merxury.blocker.core.data.device.AppRestrictionRepository
 import com.merxury.blocker.core.data.device.BackgroundUsageRepository
 import com.merxury.blocker.core.data.device.ComponentActions
 import com.merxury.blocker.core.data.device.ComponentStatusRepository
-import com.merxury.blocker.core.data.device.DebloaterMetadataRepository
 import com.merxury.blocker.core.data.device.DeviceUserRepository
 import com.merxury.blocker.core.data.device.InMemorySelectedUserRepository
 import com.merxury.blocker.core.data.device.InstalledAppDbPmBlockRecordSeeder
 import com.merxury.blocker.core.data.device.InstalledAppRepository
+import com.merxury.blocker.core.data.device.LocalActivityManifestRepository
 import com.merxury.blocker.core.data.device.LocalAppManifestReader
 import com.merxury.blocker.core.data.device.LocalAppRestrictionRepository
 import com.merxury.blocker.core.data.device.LocalBackgroundUsageRepository
 import com.merxury.blocker.core.data.device.LocalComponentActions
 import com.merxury.blocker.core.data.device.LocalComponentStatusRepository
-import com.merxury.blocker.core.data.device.LocalDebloaterMetadataRepository
 import com.merxury.blocker.core.data.device.LocalDeviceUserRepository
 import com.merxury.blocker.core.data.device.LocalInstalledAppRepository
+import com.merxury.blocker.core.data.device.LocalSdkCodeRepository
+import com.merxury.blocker.core.data.device.LocalShareTargetRepository
+import com.merxury.blocker.core.data.device.LocalSyncAdapterRepository
+import com.merxury.blocker.core.data.device.LocalSyncBlockRepository
 import com.merxury.blocker.core.data.device.PmBlockRecordSeeder
+import com.merxury.blocker.core.data.device.RoomSdkDexScanCache
+import com.merxury.blocker.core.data.device.SdkCodeRepository
+import com.merxury.blocker.core.data.device.SdkDexScanCache
 import com.merxury.blocker.core.data.device.SelectedUserRepository
+import com.merxury.blocker.core.data.device.ShareTargetRepository
+import com.merxury.blocker.core.data.device.SyncAdapterRepository
+import com.merxury.blocker.core.data.device.SyncBlockRepository
 import com.merxury.blocker.core.data.history.LocalOperationHistoryRepository
 import com.merxury.blocker.core.data.history.OperationHistoryRepository
 import com.merxury.blocker.core.data.licenses.fetcher.AndroidLicensesFetcherImpl
 import com.merxury.blocker.core.data.licenses.fetcher.LicensesFetcher
 import com.merxury.blocker.core.data.repository.catalog.CatalogHttpFetcher
 import com.merxury.blocker.core.data.repository.catalog.CatalogRepository
+import com.merxury.blocker.core.data.repository.catalog.InstalledSdkCatalog
 import com.merxury.blocker.core.data.repository.catalog.LocalCatalogRepository
 import com.merxury.blocker.core.data.repository.catalog.OkHttpCatalogFetcher
+import com.merxury.blocker.core.data.repository.catalog.SdkSnapshotSource
 import com.merxury.blocker.core.data.repository.componentdetail.ComponentDetailRepository
 import com.merxury.blocker.core.data.repository.componentdetail.LocalComponentDetailRepository
 import com.merxury.blocker.core.data.repository.generalrule.CatalogGeneralRuleRepository
@@ -52,6 +64,10 @@ import com.merxury.blocker.core.data.repository.licenses.LicensesRepository
 import com.merxury.blocker.core.data.repository.licenses.LocalLicensesRepository
 import com.merxury.blocker.core.data.repository.userdata.LocalUserDataRepository
 import com.merxury.blocker.core.data.repository.userdata.UserDataRepository
+import com.merxury.blocker.core.data.sdkhook.AndroidSdkHookExtensionClient
+import com.merxury.blocker.core.data.sdkhook.LocalSdkHookRepository
+import com.merxury.blocker.core.data.sdkhook.SdkHookExtensionClient
+import com.merxury.blocker.core.data.sdkhook.SdkHookRepository
 import com.merxury.blocker.core.data.util.AppPermissionMonitor
 import com.merxury.blocker.core.data.util.ConnectivityManagerNetworkMonitor
 import com.merxury.blocker.core.data.util.NetworkMonitor
@@ -98,6 +114,12 @@ abstract class DataModule {
 
     @Binds
     internal abstract fun bindCatalogRepository(repository: LocalCatalogRepository): CatalogRepository
+
+    @Binds
+    internal abstract fun bindSdkSnapshotSource(catalog: InstalledSdkCatalog): SdkSnapshotSource
+
+    @Binds
+    internal abstract fun bindSdkDexScanCache(cache: RoomSdkDexScanCache): SdkDexScanCache
 
     @Binds
     internal abstract fun bindBackgroundUsageRepository(repository: LocalBackgroundUsageRepository): BackgroundUsageRepository
@@ -163,16 +185,32 @@ abstract class DataModule {
     ): LicensesRepository
 
     @Binds
-    internal abstract fun bindDebloaterMetadataRepository(repository: LocalDebloaterMetadataRepository): DebloaterMetadataRepository
-
-    @Binds
     internal abstract fun bindDeviceUserRepository(repository: LocalDeviceUserRepository): DeviceUserRepository
 
     @Binds
     internal abstract fun bindInstalledAppRepository(repository: LocalInstalledAppRepository): InstalledAppRepository
 
     @Binds
+    internal abstract fun bindSdkCodeRepository(repository: LocalSdkCodeRepository): SdkCodeRepository
+
+    @Binds
     internal abstract fun bindAppManifestReader(reader: LocalAppManifestReader): AppManifestReader
+
+    @Binds
+    internal abstract fun bindActivityManifestRepository(
+        repository: LocalActivityManifestRepository,
+    ): ActivityManifestRepository
+
+    @Binds
+    internal abstract fun bindShareTargetRepository(
+        repository: LocalShareTargetRepository,
+    ): ShareTargetRepository
+
+    @Binds
+    internal abstract fun bindSyncAdapterRepository(repository: LocalSyncAdapterRepository): SyncAdapterRepository
+
+    @Binds
+    internal abstract fun bindSyncBlockRepository(repository: LocalSyncBlockRepository): SyncBlockRepository
 
     @Binds
     internal abstract fun bindComponentStatusRepository(repository: LocalComponentStatusRepository): ComponentStatusRepository
@@ -185,4 +223,10 @@ abstract class DataModule {
 
     @Binds
     internal abstract fun bindPmBlockRecordSeeder(seeder: InstalledAppDbPmBlockRecordSeeder): PmBlockRecordSeeder
+
+    @Binds
+    internal abstract fun bindSdkHookExtensionClient(client: AndroidSdkHookExtensionClient): SdkHookExtensionClient
+
+    @Binds
+    internal abstract fun bindSdkHookRepository(repository: LocalSdkHookRepository): SdkHookRepository
 }
