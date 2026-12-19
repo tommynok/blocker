@@ -28,8 +28,8 @@
     <string name="feature_applist_api_last_updated">Последнее обновление</string>
     <string name="feature_applist_api_show_apps_on_top">Показывать приложения сверху</string>
     <string name="feature_applist_api_none">Нет</string>
-    <string name="feature_applist_api_running_apps">Работающие приложения</string>
-    <string name="feature_applist_api_disabled_apps">Отключенные приложения</string>
+    <string name="feature_applist_api_running_apps">Работающие</string>
+    <string name="feature_applist_api_disabled_apps">Замороженные</string>
     <string name="feature_applist_api_load_failed">Не удалось загрузить список приложений. Потяните вниз, чтобы повторить.</string>
     <string name="feature_applist_api_sync_blocked">Правила, блокирующие синхронизацию аккаунтов</string>
     <string name="feature_applist_api_review_sync_blocks">При разблокировке некоторые устройства могут начать постоянно перезагружаться. Нажмите, чтобы проверить правила.</string>
