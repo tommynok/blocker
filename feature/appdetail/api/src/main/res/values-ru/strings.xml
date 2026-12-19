@@ -28,18 +28,18 @@
     <string name="feature_appdetail_api_minimum_sdk_version">Минимальная версия SDK</string>
     <string name="feature_appdetail_api_last_update_time">Время последнего обновления</string>
     <string name="feature_appdetail_api_data_dir">Каталог данных</string>
-    <string name="feature_appdetail_api_block_all_of_this_page">Отключить все на странице</string>
+    <string name="feature_appdetail_api_block_all_of_this_page">Заблокировать все на странице</string>
     <string name="feature_appdetail_api_enable_all_of_this_page">Включить все на странице</string>
-    <string name="feature_appdetail_api_belonging_sdk">Принадлежащий SDK</string>
+    <string name="feature_appdetail_api_belonging_sdk">Относится к SDK</string>
     <string name="feature_appdetail_api_search_components">Поиск компонентов</string>
     <string name="feature_appdetail_api_select_mutiple">Выбрать несколько</string>
     <plurals name="feature_appdetail_api_selected_component_count">
         <item quantity="one">Выбран %1$d компонент</item>
         <item quantity="few">Выбрано %1$d компонента</item>
         <item quantity="many">Выбрано %1$d компонентов</item>
-        <item quantity="other">Выбрано %1$d компонентов</item>
+        <item quantity="other">Выбрано %1$d компонента</item>
     </plurals>
-    <string name="feature_appdetail_api_app_info">Информация о приложении</string>
+    <string name="feature_appdetail_api_app_info">Сведения о приложении</string>
     <string name="feature_appdetail_api_app_info_with_libchecker_summary">Используйте LibChecker для просмотра сведений о приложении</string>
     <string name="feature_appdetail_api_sort_options">Параметры сортировки</string>
     <string name="feature_appdetail_api_sort_by">Сортировать по</string>
@@ -49,7 +49,7 @@
     <string name="feature_appdetail_api_ascending">По возрастанию</string>
     <string name="feature_appdetail_api_descending">По убыванию</string>
     <string name="feature_appdetail_api_priority">Приоритет</string>
-    <string name="feature_appdetail_api_disabled_first">Сначала отключенные</string>
+    <string name="feature_appdetail_api_disabled_first">Сначала заблокированные</string>
     <string name="feature_appdetail_api_enabled_first">Сначала включенные</string>
     <string name="feature_appdetail_api_none">Нет</string>
     <string name="feature_appdetail_api_refresh_failed">Не удалось обновить компоненты. Показано последнее сохраненное состояние.</string>
@@ -58,7 +58,7 @@
     <string name="feature_appdetail_api_read_manifest_unreadable">Не удалось прочитать список компонентов приложения.</string>
     <string name="feature_appdetail_api_read_no_answer">Системная служба не ответила. Повторите попытку.</string>
     <string name="feature_appdetail_api_read_rules_unreadable">Не удается прочитать файл правил Intent Firewall приложения. Возможно, он поврежден.</string>
-    <string name="feature_appdetail_api_access_not_checked">Приложению Blocker не удалось проверить наличие доступа root или Shizuku, поэтому оно не может прочитать это приложение. Предоставьте доступ, чтобы повторить попытку.</string>
+    <string name="feature_appdetail_api_access_not_checked">Blocker не удалось проверить доступ root или Shizuku, поэтому сведения о приложении недоступны. Предоставьте доступ и повторите попытку.</string>
     <string name="feature_appdetail_api_profile_personal">Личный профиль</string>
     <string name="feature_appdetail_api_profile_work">Рабочий профиль</string>
     <string name="feature_appdetail_api_profile_user">Пользователь %1$d</string>
@@ -68,10 +68,10 @@
         <item quantity="one">%1$d общий компонент</item>
         <item quantity="few">%1$d общих компонента</item>
         <item quantity="many">%1$d общих компонентов</item>
-        <item quantity="other">%1$d общих компонентов</item>
+        <item quantity="other">%1$d общего компонента</item>
     </plurals>
     <string name="feature_appdetail_api_sdk_hook_install_title">Установите Blocker Extension Pack</string>
-    <string name="feature_appdetail_api_sdk_hook_install_message">Для блокировки инициализации SDK требуется Blocker Extension Pack, включенный в Vector или LSPosed. Без него можно раскрывать SDK и отключать их компоненты вручную.</string>
+    <string name="feature_appdetail_api_sdk_hook_install_message">Для блокировки инициализации SDK требуется Blocker Extension Pack, включенный в Vector или LSPosed. Без него можно раскрывать SDK и блокировать их компоненты вручную.</string>
     <string name="feature_appdetail_api_sdk_hook_download">Скачать</string>
     <string name="feature_appdetail_api_sdk_hook_not_active_title">Blocker Extension Pack не активен</string>
     <string name="feature_appdetail_api_sdk_hook_not_active_message">Blocker Extension Pack не активен. Чтобы блокировать инициализацию SDK, включите его в Vector или LSPosed, выберите %1$s и повторите попытку.</string>

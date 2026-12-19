@@ -139,11 +139,11 @@
     <string name="feature_wake_api_fact_caller">Инициатор</string>
     <string name="feature_wake_api_fact_action">Действие</string>
     <string name="feature_wake_api_fact_component_value">%1$s (%2$s)</string>
-    <string name="feature_wake_api_fact_component_of_app">%1$s (%3$s приложения %2$s)</string>
-    <string name="feature_wake_api_type_activity">активность</string>
+    <string name="feature_wake_api_fact_component_of_app">%1$s (%2$s · %3$s)</string>
+    <string name="feature_wake_api_type_activity">активити</string>
     <string name="feature_wake_api_type_service">служба</string>
-    <string name="feature_wake_api_type_receiver">приемник рассылок</string>
-    <string name="feature_wake_api_type_provider">поставщик контента</string>
+    <string name="feature_wake_api_type_receiver">приемник</string>
+    <string name="feature_wake_api_type_provider">провайдер</string>
     <plurals name="feature_wake_api_normal_starts">
         <item quantity="one">%d обычный запуск</item>
         <item quantity="few">%d обычных запуска</item>

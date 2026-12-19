@@ -115,4 +115,4 @@ Shizuku — проект от Rikka: [RikkaApps/Shizuku](https://github.com/Rikk
 
 2. Есть ли в Blocker аналитика или закрытые библиотеки?
 
-* Нет. Blocker — полностью открытое приложение без Firebase, Google Mobile Services и SDK телеметрии во всех каналах распространения ([GitHub Releases](https://github.com/lihenggui/blocker/releases), [F-Droid](https://f-droid.org/packages/com.merxury.blocker/) и Google Play). Локальные журналы работы и сбоев остаются на устройстве и отправляются только тогда, когда вы сами выбираете **Экспорт журнала ошибок** в разделе **Поддержка и отзывы**.
+* Нет. Blocker — полностью открытое приложение без Firebase, Google Mobile Services и SDK телеметрии во всех каналах распространения ([GitHub Releases](https://github.com/lihenggui/blocker/releases), [F-Droid](https://f-droid.org/packages/com.merxury.blocker/) и Google Play). Локальные журналы работы и сбоев остаются на устройстве и отправляются только тогда, когда вы сами выбираете **Экспорт журнала ошибок** в разделе **Поддержка и обратная связь**.
