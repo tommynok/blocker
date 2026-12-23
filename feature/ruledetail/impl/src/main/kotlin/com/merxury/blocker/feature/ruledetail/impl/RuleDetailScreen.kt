@@ -27,7 +27,9 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -61,8 +64,14 @@ import com.merxury.blocker.core.ui.ProcessingProgressSnackbar
 import com.merxury.blocker.core.ui.TabState
 import com.merxury.blocker.core.ui.component.SwitchRequest
 import com.merxury.blocker.core.ui.control.ControlMessageSnackbar
+import com.merxury.blocker.core.ui.rule.SdkOrRuleIcon
+import com.merxury.blocker.core.ui.rule.sdkRuleSubtitle
 import com.merxury.blocker.core.ui.screen.ErrorScreen
 import com.merxury.blocker.core.ui.screen.LoadingScreen
+import com.merxury.blocker.core.ui.sdkhook.SdkHookStatusDialog
+import com.merxury.blocker.core.ui.sdkhook.openSdkHookExtensionAppInfo
+import com.merxury.blocker.core.ui.sdkhook.openSdkHookReleases
+import com.merxury.blocker.core.ui.showTrackedSnackbar
 import com.merxury.blocker.feature.ruledetail.RuleDetailSortType
 import com.merxury.blocker.feature.ruledetail.api.navigation.RuleDetailTabs
 import com.merxury.blocker.feature.ruledetail.impl.RuleInfoUiState.Error
@@ -71,6 +80,7 @@ import com.merxury.blocker.feature.ruledetail.impl.component.RuleDescription
 import com.merxury.blocker.feature.ruledetail.impl.component.RuleMatchedAppList
 import kotlinx.coroutines.launch
 import com.merxury.blocker.core.ui.R.string as uiString
+import com.merxury.blocker.feature.ruledetail.api.R.string as ruledetailString
 
 /**
  * Opens the detail screen of an app.
@@ -94,6 +104,7 @@ fun RuleDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
     LaunchedEffect(viewModel, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.keepFresh() }
     }
@@ -140,6 +151,31 @@ fun RuleDetailScreen(
         onShow = viewModel::onActionFailureShown,
         onGrantAccess = viewModel::grantAccess,
     )
+    RuleSdkHookMessageSnackbar(
+        messages = uiState.sdkHookMessages,
+        snackbarHostState = snackbarHostState,
+        onShow = viewModel::onSdkHookMessageShown,
+        onForceStopApp = viewModel::forceStopApp,
+    )
+    uiState.sdkHookDialog?.let { dialogState ->
+        val appLabel = dialogState.appLabel.takeIf { it.isNotBlank() }
+            ?: stringResource(uiString.core_ui_sdk_hook_this_app)
+        val isRechecking = (
+            (uiState.ruleInfo as? RuleInfoUiState.Success)
+                ?.matchedAppsUiState as? MatchedAppsUiState.Loaded
+            )
+            ?.apps
+            ?.any { it.app == dialogState.app && it.initPending } == true
+        SdkHookStatusDialog(
+            dialog = dialogState.dialog,
+            appLabel = appLabel,
+            onDismiss = viewModel::dismissSdkHookDialog,
+            onOpenDownload = { context.openSdkHookReleases() },
+            onRecheck = { viewModel.recheckHookExtension(dialogState.app) },
+            onOpenExtensionSettings = { context.openSdkHookExtensionAppInfo() },
+            isRechecking = isRechecking,
+        )
+    }
     RuleSeedColor(
         icon = (uiState.ruleInfo as? RuleInfoUiState.Success)?.seedIcon,
         updateIconThemingState = updateIconThemingState,
@@ -170,6 +206,7 @@ private fun rememberMatchedAppActions(
             onBlockAll = { viewModel.controlAllComponents(it, enable = false) },
             onEnableAll = { viewModel.controlAllComponents(it, enable = true) },
             onOpenApp = { app -> openApp(app.packageName, app.userIdFor(currentState.ownUser)) },
+            onToggleSdkInit = viewModel::toggleSdkInit,
         )
     }
 }
@@ -266,12 +303,29 @@ fun RuleDetailContent(
                 )
             },
             collapsibleHero = {
+                val rule = ruleInfoUiState.ruleInfo
                 BlockerCollapsingHeaderHero(
-                    title = ruleInfoUiState.ruleInfo.name,
-                    subtitle = ruleInfoUiState.ruleInfo.company.orEmpty(),
+                    title = rule.name,
+                    subtitle = sdkRuleSubtitle(
+                        company = rule.company,
+                        category = rule.category,
+                        capabilities = rule.capabilities,
+                    ).orEmpty(),
                     summary = "",
                     collapsedFraction = { headerState.collapsedFraction },
-                    iconSource = ruleInfoUiState.ruleInfo.iconUrl,
+                    iconSource = rule.iconUrl,
+                    iconContent = if (rule.iconUrl == null && rule.category != null) {
+                        {
+                            SdkOrRuleIcon(
+                                icon = null,
+                                category = rule.category,
+                                contentDescription = rule.name,
+                                size = 80.dp,
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             },
             stickyHeader = {
@@ -307,6 +361,7 @@ fun RuleDetailContent(
                 when (it) {
                     0 -> RuleMatchedAppList(
                         ruleMatchedAppListUiState = ruleInfoUiState.matchedAppsUiState,
+                        ruleName = ruleInfoUiState.ruleInfo.name,
                         inBatch = inBatch,
                         switches = switches,
                         actions = actions,
@@ -315,6 +370,51 @@ fun RuleDetailContent(
                     1 -> RuleDescription(rule = ruleInfoUiState.ruleInfo)
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun RuleSdkHookMessageSnackbar(
+    messages: List<QueuedRuleSdkHookMessage>,
+    snackbarHostState: SnackbarHostState,
+    onShow: (Long) -> Unit,
+    onForceStopApp: (AppKey) -> Unit,
+) {
+    val current = messages.firstOrNull()
+    val text = when (val msg = current?.message) {
+        is RuleSdkHookMessage.RestartRequired -> if (msg.appLabel.isNotBlank()) {
+            stringResource(ruledetailString.feature_ruledetail_api_sdk_hook_restart_app_required, msg.appLabel)
+        } else {
+            stringResource(uiString.core_ui_sdk_hook_restart_required)
+        }
+
+        RuleSdkHookMessage.UnsupportedForApp -> stringResource(ruledetailString.feature_ruledetail_api_sdk_hook_unsupported_for_app)
+
+        RuleSdkHookMessage.Failed -> stringResource(uiString.core_ui_sdk_hook_failed)
+
+        RuleSdkHookMessage.ForceStopped -> stringResource(uiString.core_ui_sdk_hook_force_stopped)
+
+        RuleSdkHookMessage.ForceStopFailed -> stringResource(uiString.core_ui_sdk_hook_force_stop_failed)
+
+        null -> null
+    }
+    val forceStopLabel = stringResource(uiString.core_ui_force_stop)
+    val currentOnShow by rememberUpdatedState(onShow)
+    val currentOnForceStop by rememberUpdatedState(onForceStopApp)
+    LaunchedEffect(current?.id) {
+        val queued = current ?: return@LaunchedEffect
+        val messageText = text ?: return@LaunchedEffect
+        val restart = queued.message as? RuleSdkHookMessage.RestartRequired
+        val result = snackbarHostState.showTrackedSnackbar(
+            message = messageText,
+            actionLabel = if (restart?.canForceStop == true) forceStopLabel else null,
+            duration = if (restart != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            withDismissAction = true,
+            onShown = { currentOnShow(queued.id) },
+        )
+        if (restart != null && result == SnackbarResult.ActionPerformed) {
+            currentOnForceStop(restart.app)
         }
     }
 }

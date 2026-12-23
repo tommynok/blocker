@@ -21,27 +21,40 @@ import androidx.lifecycle.viewModelScope
 import com.merxury.blocker.core.data.device.ComponentActions
 import com.merxury.blocker.core.data.device.ComponentStatusRepository
 import com.merxury.blocker.core.data.device.InstalledAppRepository
+import com.merxury.blocker.core.data.device.SdkCodeRepository
+import com.merxury.blocker.core.data.device.SdkCodeResult
 import com.merxury.blocker.core.data.device.SelectedUserRepository
 import com.merxury.blocker.core.data.repository.componentdetail.ComponentDetailRepository
 import com.merxury.blocker.core.data.repository.generalrule.GeneralRuleRepository
 import com.merxury.blocker.core.data.repository.userdata.UserDataRepository
+import com.merxury.blocker.core.data.sdkhook.SdkHookRepository
 import com.merxury.blocker.core.dispatchers.BlockerDispatchers.DEFAULT
 import com.merxury.blocker.core.dispatchers.Dispatcher
+import com.merxury.blocker.core.domain.applist.PerformAppActionUseCase
 import com.merxury.blocker.core.domain.control.BatchKey
 import com.merxury.blocker.core.domain.control.ComponentBatchRunner
 import com.merxury.blocker.core.domain.control.ControlComponentUseCase
 import com.merxury.blocker.core.domain.control.GetControlLayersUseCase
 import com.merxury.blocker.core.domain.rule.GeneralRuleMatcher
+import com.merxury.blocker.core.domain.rule.SdkIndex
 import com.merxury.blocker.core.domain.search.ComponentIndex
 import com.merxury.blocker.core.domain.search.IndexState
+import com.merxury.blocker.core.model.component.AppKey
 import com.merxury.blocker.core.model.component.ComponentDeclaration
 import com.merxury.blocker.core.model.component.ComponentId
 import com.merxury.blocker.core.model.component.ComponentKey
 import com.merxury.blocker.core.model.component.UserId
 import com.merxury.blocker.core.model.control.ControlGoal
+import com.merxury.blocker.core.model.data.legacyGeneralRuleId
+import com.merxury.blocker.core.model.data.normalizeGeneralRuleId
 import com.merxury.blocker.core.model.history.OperationSource
 import com.merxury.blocker.core.model.privileged.CallResult
 import com.merxury.blocker.core.model.privileged.ChannelState
+import com.merxury.blocker.core.model.sdk.SdkDexCoverage
+import com.merxury.blocker.core.model.sdk.SdkHookAppState
+import com.merxury.blocker.core.model.sdk.SdkHookExtensionStatus
+import com.merxury.blocker.core.model.sdk.SdkHookToggleResult
+import com.merxury.blocker.core.model.system.AppAction
 import com.merxury.blocker.core.privileged.PrivilegedChannel
 import com.merxury.blocker.core.ui.ProcessingProgress
 import com.merxury.blocker.core.ui.TabState
@@ -53,6 +66,7 @@ import com.merxury.blocker.core.ui.control.batchSummary
 import com.merxury.blocker.core.ui.control.enqueue
 import com.merxury.blocker.core.ui.control.toMessage
 import com.merxury.blocker.core.ui.data.toErrorMessage
+import com.merxury.blocker.core.ui.sdkhook.SdkHookDialog
 import com.merxury.blocker.feature.ruledetail.RuleDetailSortType
 import com.merxury.blocker.feature.ruledetail.api.navigation.RuleDetailTabs
 import com.merxury.blocker.feature.ruledetail.api.navigation.RuleDetailTabs.Applicable
@@ -64,6 +78,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +86,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -79,6 +95,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.runningFold
@@ -108,7 +125,11 @@ class RuleDetailViewModel @AssistedInject constructor(
     private val componentStatuses: ComponentStatusRepository,
     private val componentDetails: ComponentDetailRepository,
     private val installedApps: InstalledAppRepository,
+    private val sdkCode: SdkCodeRepository,
+    private val sdkHookRepository: SdkHookRepository,
+    private val performAppAction: PerformAppActionUseCase,
     private val componentIndex: ComponentIndex,
+    private val sdkIndex: SdkIndex,
     private val batches: ComponentBatchRunner,
     private val controlComponent: ControlComponentUseCase,
     private val layersFor: GetControlLayersUseCase,
@@ -119,45 +140,90 @@ class RuleDetailViewModel @AssistedInject constructor(
     @Assisted("ruleId") val ruleId: String,
     @Assisted("tab") val tab: String = Applicable.routeName,
 ) : ViewModel() {
-    private val id = ruleId.toInt()
+    private val id = normalizeGeneralRuleId(ruleId)
     private val tabState = MutableStateFlow(TabState(items = listOf(Applicable, Description), selectedItem = RuleDetailTabs.fromName(tab)))
     private val sortType = MutableStateFlow(RuleDetailSortType.NAME)
     private val switches = SwitchRequests<ComponentKey>(viewModelScope)
     private val messages = MutableStateFlow<List<QueuedControlMessage>>(emptyList())
     private val actionFailure = MutableStateFlow<ActivityLaunchFailed?>(null)
+    private val sdkHookDialog = MutableStateFlow<RuleSdkHookDialogState?>(null)
+    private val sdkHookMessages = MutableStateFlow<List<QueuedRuleSdkHookMessage>>(emptyList())
+    private val pendingToggleApps = MutableStateFlow<Set<AppKey>>(emptySet())
+    private val unsupportedHookApps = MutableStateFlow<Set<AppKey>>(emptySet())
     private var nextMessageId = 0L
+    private var nextHookMessageId = 0L
+    private var shownApps: Pair<UserId, SortedApps>? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val matched: Flow<MatchedAppsUiState> = selectedUsers.selectedUser.flatMapLatest { user ->
+        val shown = shownApps?.takeIf { it.first == user }?.second
         matchedAppsOf(user)
             .combine(sortType, ::Pair)
-            .runningFold(SortedApps.NONE) { sorted, (apps, sort) -> sorted.next(apps, sort) }
+            .runningFold(shown ?: SortedApps.NONE) { sorted, (apps, sort) -> sorted.next(apps, sort) }
             .drop(1)
+            .onEach { shownApps = user to it }
             .map<SortedApps, MatchedAppsUiState> { MatchedAppsUiState.Loaded(it.apps) }
             // Another user's apps are never shown, nor acted on, while this user's are matched.
-            .onStart { emit(MatchedAppsUiState.Loading) }
+            .onStart { emit(shown?.let { MatchedAppsUiState.Loaded(it.apps) } ?: MatchedAppsUiState.Loading) }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val ruleInfo: Flow<RuleInfoUiState> = combine(
-        ruleRepository.getGeneralRule(id),
-        matched,
-        userDataRepository.userData.map { it.useDynamicColor }.distinctUntilChanged(),
-        selectedUsers.selectedUser.flatMapLatest { componentIndex.state(it) },
-    ) { rule, matched, useDynamicColor, index ->
-        if (index is IndexState.Failed) {
-            RuleInfoUiState.Error(index.exception.toErrorMessage())
-        } else {
-            RuleInfoUiState.Success(
-                rule,
-                matched,
-                seedIcon = rule.iconUrl?.takeIf { useDynamicColor }?.let(::File),
-            )
-        }
+    private val ruleInfo: Flow<RuleInfoUiState> = channelFlow {
+        val ruleFlow = ruleRepository.getGeneralRule(id)
+            .shareIn(this, SharingStarted.WhileSubscribed(), replay = 1)
+        val matchedFlow = matched
+            .shareIn(this, SharingStarted.WhileSubscribed(), replay = 1)
+        val hookStates = ruleFlow
+            .map { it.hasInitControl }
+            .distinctUntilChanged()
+            .flatMapLatest { hasInitControl ->
+                if (hasInitControl) {
+                    sdkHookRepository.observeAllAppStates()
+                } else {
+                    flowOf(emptyMap())
+                }
+            }
+            .onEach(::dismissObsoleteHookDialog)
+        val hookUi = combine(hookStates, pendingToggleApps, unsupportedHookApps, ::HookUiSnapshot)
+        combine(
+            ruleFlow,
+            matchedFlow,
+            userDataRepository.userData.map { it.useDynamicColor }.distinctUntilChanged(),
+            selectedUsers.selectedUser.flatMapLatest { componentIndex.state(it) },
+            hookUi,
+        ) { rule, matched, useDynamicColor, index, hook ->
+            if (index is IndexState.Failed) {
+                RuleInfoUiState.Error(index.exception.toErrorMessage())
+            } else {
+                val enrichedMatched = if (rule.hasInitControl && matched is MatchedAppsUiState.Loaded) {
+                    MatchedAppsUiState.Loaded(
+                        matched.apps.map { app ->
+                            val hookState = hook.states[app.app]
+                            val initBlocked = hookState?.blockedSdkIds?.contains(id) == true
+                            val hookSupported = (app.app.userId == selectedUsers.ownUser && app.app !in hook.unsupportedApps) || initBlocked
+                            val initPending = (hookState?.pendingSdkIds?.contains(id) == true) || (app.app in hook.pendingApps)
+                            app.copy(
+                                hookSupported = hookSupported,
+                                initBlocked = initBlocked,
+                                initPending = initPending,
+                            )
+                        },
+                    )
+                } else {
+                    matched
+                }
+                RuleInfoUiState.Success(
+                    rule,
+                    enrichedMatched,
+                    seedIcon = rule.iconUrl?.takeIf { useDynamicColor }?.let(::File),
+                )
+            }
+        }.collect { send(it) }
     }.retryWhen { e, _ ->
         if (e is CancellationException) return@retryWhen false
         // Shown until the rule and its matches can be read again.
         Timber.e(e, "Cannot load general rule $ruleId")
+        shownApps = null
         emit(RuleInfoUiState.Error(e.toErrorMessage()))
         delay(RETRY_MILLIS)
         true
@@ -184,9 +250,16 @@ class RuleDetailViewModel @AssistedInject constructor(
         }
     }
 
+    private val hookFeedback = combine(sdkHookDialog, sdkHookMessages, ::Pair)
     private val controls = combine(inBatch, turned, batch, messages, actionFailure, ::Controls)
 
-    val uiState: StateFlow<RuleDetailUiState> = combine(ruleInfo, tabState, sortType, controls) { ruleInfo, tabs, sort, controls ->
+    val uiState: StateFlow<RuleDetailUiState> = combine(
+        ruleInfo,
+        tabState,
+        sortType,
+        controls,
+        hookFeedback,
+    ) { ruleInfo, tabs, sort, controls, (hookDialog, hookMessages) ->
         RuleDetailUiState(
             ownUser = selectedUsers.ownUser,
             ruleInfo = ruleInfo,
@@ -197,6 +270,8 @@ class RuleDetailViewModel @AssistedInject constructor(
             batch = controls.batch,
             messages = controls.messages,
             actionFailure = controls.actionFailure,
+            sdkHookDialog = hookDialog,
+            sdkHookMessages = hookMessages,
         )
     }
         .flowOn(cpuDispatcher)
@@ -211,9 +286,14 @@ class RuleDetailViewModel @AssistedInject constructor(
      * user, and again when that ran with less access than the privileged channel has now, so the
      * rule matches apps never opened. Returns only when cancelled.
      */
-    suspend fun keepFresh() {
-        combine(selectedUsers.selectedUser, channel.state) { user, _ -> user }
-            .collect(componentIndex::ensureIndexed)
+    suspend fun keepFresh(): Unit = coroutineScope {
+        launch {
+            combine(selectedUsers.selectedUser, channel.state) { user, _ -> user }
+                .collect(componentIndex::ensureIndexed)
+        }
+        launch {
+            selectedUsers.selectedUser.collectLatest { user -> sdkIndex.keepScanned(user) }
+        }
     }
 
     fun switchTab(newTab: RuleDetailTabs) {
@@ -232,7 +312,7 @@ class RuleDetailViewModel @AssistedInject constructor(
         if (isInFlight(component)) return
         val goal = if (enabled) ControlGoal.ENABLE else ControlGoal.BLOCK
         switches.turn(component, enabled, componentStatuses.component(component).map { it?.isSwitchOn }) {
-            controlComponent(component, goal, OperationSource.RULE_DETAIL, id.toString()).toMessage(component.id, goal)?.let { tell(it, component.id) }
+            controlComponent(component, goal, OperationSource.RULE_DETAIL, id).toMessage(component.id, goal)?.let { tell(it, component.id) }
         }
     }
 
@@ -267,8 +347,8 @@ class RuleDetailViewModel @AssistedInject constructor(
         }
     }
 
-    fun onActionFailureShown() {
-        actionFailure.value = null
+    fun onActionFailureShown(shown: ActivityLaunchFailed) {
+        actionFailure.update { current -> if (current == shown) null else current }
     }
 
     /** Asks for root or Shizuku access, which may show a prompt. */
@@ -278,6 +358,167 @@ class RuleDetailViewModel @AssistedInject constructor(
 
     fun onMessageShown(id: Long) {
         messages.update { queued -> queued.filterNot { it.id == id } }
+    }
+
+    /**
+     * Toggles whether this SDK is allowed to initialize in [app] via Blocker Extension Pack.
+     * Scans the app on demand rather than eagerly scanning every matched app when opening the rule.
+     */
+    fun toggleSdkInit(app: AppKey, allow: Boolean) {
+        if (app in pendingToggleApps.value) return
+        pendingToggleApps.update { it + app }
+        viewModelScope.launch {
+            try {
+                val installed = installedApps.app(app).first() ?: run {
+                    enqueueHookMessage(RuleSdkHookMessage.Failed)
+                    return@launch
+                }
+                val scan = sdkCode.scan(installed, includeStartup = true) as? SdkCodeResult.Scanned ?: run {
+                    enqueueHookMessage(RuleSdkHookMessage.Failed)
+                    return@launch
+                }
+                val completeScan = scan.dexCoverage == SdkDexCoverage.COMPLETE && scan.manifestDeclarationsReadable
+                val match = scan.matches.firstOrNull { candidate ->
+                    (candidate.rule.ruleId?.let(::legacyGeneralRuleId) ?: normalizeGeneralRuleId(candidate.sdkId)) == id
+                } ?: run {
+                    if (!allow && completeScan) {
+                        unsupportedHookApps.update { it + app }
+                        enqueueHookMessage(RuleSdkHookMessage.UnsupportedForApp)
+                    } else {
+                        enqueueHookMessage(RuleSdkHookMessage.Failed)
+                    }
+                    return@launch
+                }
+                when (val result = sdkHookRepository.setSdkBlocked(installed, scan, match, blocked = !allow)) {
+                    SdkHookToggleResult.Applied -> {
+                        unsupportedHookApps.update { it - app }
+                        enqueueHookMessage(
+                            RuleSdkHookMessage.RestartRequired(
+                                app = app,
+                                appLabel = installed.label,
+                                canForceStop = channel.state.value is ChannelState.Ready,
+                            ),
+                        )
+                    }
+
+                    is SdkHookToggleResult.BlockedByStatus -> {
+                        val dialog = SdkHookDialog.fromStatus(result.status)
+                        if (dialog != null) {
+                            sdkHookDialog.value = RuleSdkHookDialogState(
+                                dialog = dialog,
+                                app = app,
+                                appLabel = installed.label,
+                            )
+                        } else {
+                            enqueueHookMessage(RuleSdkHookMessage.Failed)
+                        }
+                    }
+
+                    SdkHookToggleResult.UnsupportedSdk -> {
+                        if (completeScan) {
+                            unsupportedHookApps.update { it + app }
+                            enqueueHookMessage(RuleSdkHookMessage.UnsupportedForApp)
+                        } else {
+                            enqueueHookMessage(RuleSdkHookMessage.Failed)
+                        }
+                    }
+
+                    SdkHookToggleResult.StaleScan,
+                    SdkHookToggleResult.Failed,
+                    -> {
+                        enqueueHookMessage(RuleSdkHookMessage.Failed)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Cannot toggle SDK initialization for rule %s in %s", ruleId, app)
+                enqueueHookMessage(RuleSdkHookMessage.Failed)
+            } finally {
+                pendingToggleApps.update { it - app }
+            }
+        }
+    }
+
+    fun recheckHookExtension(app: AppKey) {
+        if (app in pendingToggleApps.value) return
+        pendingToggleApps.update { it + app }
+        viewModelScope.launch {
+            try {
+                val installed = installedApps.app(app).first() ?: run {
+                    enqueueHookMessage(RuleSdkHookMessage.Failed)
+                    return@launch
+                }
+                val scan = sdkCode.scan(installed, includeStartup = true) as? SdkCodeResult.Scanned
+                val status = sdkHookRepository.refreshAndReconcile(installed, scan)
+                val blockingDialog = SdkHookDialog.fromStatus(status)
+                when {
+                    status == SdkHookExtensionStatus.Ready -> {
+                        if (sdkHookDialog.value?.app == app) sdkHookDialog.value = null
+                    }
+
+                    blockingDialog != null -> {
+                        sdkHookDialog.value = RuleSdkHookDialogState(
+                            dialog = blockingDialog,
+                            app = app,
+                            appLabel = installed.label,
+                        )
+                    }
+
+                    else -> {
+                        if (sdkHookDialog.value?.app == app) sdkHookDialog.value = null
+                        enqueueHookMessage(RuleSdkHookMessage.Failed)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Cannot recheck SDK hook extension for rule %s in %s", ruleId, app)
+                enqueueHookMessage(RuleSdkHookMessage.Failed)
+            } finally {
+                pendingToggleApps.update { it - app }
+            }
+        }
+    }
+
+    fun dismissSdkHookDialog() {
+        sdkHookDialog.value = null
+    }
+
+    fun onSdkHookMessageShown(id: Long) {
+        sdkHookMessages.update { queued -> queued.filterNot { it.id == id } }
+    }
+
+    fun forceStopApp(app: AppKey) = viewModelScope.launch {
+        try {
+            val failure = performAppAction(app, AppAction.FORCE_STOP)
+            enqueueHookMessage(
+                if (failure == null) {
+                    RuleSdkHookMessage.ForceStopped
+                } else {
+                    RuleSdkHookMessage.ForceStopFailed
+                },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "Cannot force stop %s after SDK hook change for rule %s", app, ruleId)
+            enqueueHookMessage(RuleSdkHookMessage.ForceStopFailed)
+        }
+    }
+
+    private fun enqueueHookMessage(message: RuleSdkHookMessage) {
+        val queued = QueuedRuleSdkHookMessage(id = ++nextHookMessageId, message = message)
+        sdkHookMessages.update { it + queued }
+    }
+
+    private fun dismissObsoleteHookDialog(states: Map<AppKey, SdkHookAppState>) {
+        val openDialog = sdkHookDialog.value ?: return
+        val status = states[openDialog.app]?.status ?: return
+        if (status == SdkHookExtensionStatus.Unknown) return
+        if (SdkHookDialog.fromStatus(status) != openDialog.dialog) {
+            sdkHookDialog.value = null
+        }
     }
 
     /**
@@ -340,9 +581,13 @@ class RuleDetailViewModel @AssistedInject constructor(
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun matchedAppsOf(user: UserId): Flow<List<MatchedApp>> = channelFlow {
-        val matches = ruleMatcher.matches(user, id).shareIn(this, SharingStarted.WhileSubscribed(), replay = 1)
+        val matches = ruleMatcher.matchedApps(user, id).shareIn(this, SharingStarted.WhileSubscribed(), replay = 1)
         val details = matches
-            .map { list -> list.mapTo(mutableSetOf()) { it.declaration.id.className } }
+            .map { list ->
+                list.flatMapTo(mutableSetOf()) { match ->
+                    match.components.map { it.declaration.id.className }
+                }
+            }
             .distinctUntilChanged()
             .flatMapLatest { names ->
                 // Each lookup fails on its own, so the next set of matches can still read its notes.
@@ -354,6 +599,12 @@ class RuleDetailViewModel @AssistedInject constructor(
             .onStart { emit(emptyMap()) }
         combine(matches, installedApps.apps(user), details, ::matchedApps).collect { send(it) }
     }
+
+    private data class HookUiSnapshot(
+        val states: Map<AppKey, SdkHookAppState>,
+        val pendingApps: Set<AppKey>,
+        val unsupportedApps: Set<AppKey>,
+    )
 
     private data class Controls(
         val inBatch: Set<ComponentKey>,

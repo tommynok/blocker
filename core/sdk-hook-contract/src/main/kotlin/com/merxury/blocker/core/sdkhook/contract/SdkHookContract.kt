@@ -24,7 +24,8 @@ import java.security.MessageDigest
  */
 object SdkHookContract {
     const val PROTOCOL_VERSION: Int = 1
-    const val POLICY_SCHEMA_VERSION: Int = 1
+    const val POLICY_SCHEMA_VERSION_V1: Int = 1
+    const val POLICY_SCHEMA_VERSION: Int = 2
     const val MIN_XPOSED_API_VERSION: Int = 101
 
     const val BLOCKER_PACKAGE_RELEASE: String = "com.merxury.blocker"
@@ -32,8 +33,6 @@ object SdkHookContract {
 
     const val EXTENSION_PACKAGE_RELEASE: String = "li.mercury.blocker.sdkhook"
     const val EXTENSION_PACKAGE_DEBUG: String = "li.mercury.blocker.sdkhook.debug"
-
-    const val RELEASES_URL: String = "https://github.com/lihenggui/blocker/releases/latest"
 
     /** ContentProvider.call() methods exposed by the Extension Pack bridge. */
     const val METHOD_GET_STATUS: String = "get_status"
@@ -51,6 +50,7 @@ object SdkHookContract {
     const val KEY_HAS_REMOTE_PREFS: String = "has_remote_prefs"
     const val KEY_POLICY_REVISION: String = "policy_revision"
     const val KEY_BLOCKED_SDK_IDS: String = "blocked_sdk_ids"
+    const val KEY_MAX_POLICY_SCHEMA_VERSION: String = "max_policy_schema_version"
 
     /** Status codes returned by [METHOD_GET_STATUS] and [METHOD_SYNC_POLICY]. */
     const val STATUS_READY: Int = 0
@@ -68,8 +68,10 @@ object SdkHookContract {
     /** Strict upper bounds on IPC policy payloads. */
     const val MAX_POLICY_JSON_CHARS: Int = 65_536
     const val MAX_SDKS_PER_PACKAGE: Int = 128
+    const val MAX_GROUPS_PER_SDK: Int = 8
     const val MAX_ENTRY_POINTS_PER_PACKAGE: Int = 256
     const val MAX_ENTRY_POINT_LENGTH: Int = 512
+    const val MAX_CANDIDATE_OWNERS_PER_PACKAGE: Int = 64
 
     fun extensionPackage(isDebug: Boolean): String = if (isDebug) EXTENSION_PACKAGE_DEBUG else EXTENSION_PACKAGE_RELEASE
 

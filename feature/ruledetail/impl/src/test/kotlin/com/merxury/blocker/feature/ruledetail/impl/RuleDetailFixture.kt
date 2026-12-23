@@ -20,11 +20,13 @@ import com.merxury.blocker.core.data.device.ComponentStatusRepository
 import com.merxury.blocker.core.data.device.LocalComponentActions
 import com.merxury.blocker.core.data.device.PackageControlActivity
 import com.merxury.blocker.core.data.history.OperationScope
+import com.merxury.blocker.core.domain.applist.PerformAppActionUseCase
 import com.merxury.blocker.core.domain.control.ComponentBatchRunner
 import com.merxury.blocker.core.domain.control.ControlComponentUseCase
 import com.merxury.blocker.core.domain.control.GetControlLayersUseCase
 import com.merxury.blocker.core.domain.control.ReviewComponentBlockUseCase
 import com.merxury.blocker.core.domain.rule.GeneralRuleMatcher
+import com.merxury.blocker.core.domain.rule.SdkIndex
 import com.merxury.blocker.core.domain.search.ComponentIndex
 import com.merxury.blocker.core.model.ComponentType
 import com.merxury.blocker.core.model.component.AppKey
@@ -39,6 +41,7 @@ import com.merxury.blocker.core.model.component.UserId
 import com.merxury.blocker.core.model.control.ControlEvent
 import com.merxury.blocker.core.model.control.ControlRequest
 import com.merxury.blocker.core.model.data.GeneralRule
+import com.merxury.blocker.core.model.data.legacyGeneralRuleId
 import com.merxury.blocker.core.model.privileged.ChannelState
 import com.merxury.blocker.core.model.privileged.PrivilegedIdentity
 import com.merxury.blocker.core.model.system.AppEnabledSetting
@@ -54,8 +57,10 @@ import com.merxury.blocker.core.testing.repository.TestUserDataRepository
 import com.merxury.blocker.core.testing.repository.defaultUserData
 import com.merxury.blocker.core.testing.repository.device.FakeComponentStatusRepository
 import com.merxury.blocker.core.testing.repository.device.FakeInstalledAppRepository
+import com.merxury.blocker.core.testing.repository.device.FakeSdkCodeRepository
 import com.merxury.blocker.core.testing.repository.device.FakeSelectedUserRepository
 import com.merxury.blocker.core.testing.repository.device.fakeOperationRecorder
+import com.merxury.blocker.core.testing.repository.sdkhook.FakeSdkHookRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -79,7 +84,7 @@ internal val ownerUser = DeviceUser(OWNER, name = "Owner", kind = UserKind.OWNER
 internal val workUser = DeviceUser(WORK, name = "Work profile", kind = UserKind.WORK_PROFILE, parent = OWNER, running = true)
 
 /** The rule the screen shows. */
-internal val TRACKER = GeneralRule(id = 7, name = "Tracker", company = "Example", searchKeyword = listOf("com.tracker."), iconUrl = "/files/catalog/icon-1/icon/tracker.svg")
+internal val TRACKER = GeneralRule(id = legacyGeneralRuleId(7), legacyRuleId = 7, name = "Tracker", company = "Example", searchKeyword = listOf("com.tracker."), iconUrl = "/files/catalog/icon-1/icon/tracker.svg")
 
 internal fun installedApp(packageName: String, user: UserId = OWNER, label: String = packageName, installedAt: Long = 1_000) = InstalledApp(
     key = AppKey(packageName, user),
@@ -132,14 +137,19 @@ internal class GatedControl(private val delegate: FakeComponentStatusRepository)
     }
 }
 
-/** The fakes behind a [RuleDetailViewModel] showing [TRACKER], with root ready. */
-internal class RuleDetailFixture(dispatcher: CoroutineDispatcher) {
+/** The fakes behind a [RuleDetailViewModel] showing [initialRuleId], with root ready. */
+internal class RuleDetailFixture(
+    private val dispatcher: CoroutineDispatcher,
+    initialRuleId: String = TRACKER.id,
+) {
     val selectedUsers = FakeSelectedUserRepository(OWNER)
     val installedApps = FakeInstalledAppRepository()
     private val review = ReviewComponentBlockUseCase({ emptySet() }, installedApps) { { error("Unexpected block confirmation") } }
     val components = FakeComponentStatusRepository()
     val channel = FakePrivilegedChannel(ChannelState.Ready(PrivilegedIdentity.ROOT))
     val rules = TestGeneralRuleRepository().apply { sendRuleList(listOf(TRACKER)) }
+    val sdkCode = FakeSdkCodeRepository()
+    val sdkHook = FakeSdkHookRepository()
     val userData = TestUserDataRepository().apply { sendUserData(defaultUserData) }
     val appControl = FakeAppControl()
     val componentDetails = TestComponentDetailRepository().apply { sendComponentDetail(emptyList()) }
@@ -149,17 +159,24 @@ internal class RuleDetailFixture(dispatcher: CoroutineDispatcher) {
     val control = GatedControl(components)
     val batches = ComponentBatchRunner(control, applicationScope, PackageControlActivity(), fakeOperationRecorder(), review)
     val index = ComponentIndex(components, channel, applicationScope)
-    private val matcher = GeneralRuleMatcher(components, installedApps, rules, userData, selectedUsers, SELF_PACKAGE, dispatcher, applicationScope)
+    val sdkIndex = SdkIndex(installedApps, sdkCode, userData, channel, selectedUsers, SELF_PACKAGE, dispatcher, applicationScope)
+    private val matcher = GeneralRuleMatcher(components, installedApps, rules, sdkCode, sdkIndex, userData, selectedUsers, SELF_PACKAGE, dispatcher, applicationScope)
     private val layers = GetControlLayersUseCase(userData)
 
-    val viewModel = RuleDetailViewModel(
+    val viewModel = createViewModel(initialRuleId)
+
+    fun createViewModel(ruleId: String = TRACKER.id) = RuleDetailViewModel(
         selectedUsers = selectedUsers,
         ruleRepository = rules,
         ruleMatcher = matcher,
         componentStatuses = components,
         componentDetails = componentDetails,
         installedApps = installedApps,
+        sdkCode = sdkCode,
+        sdkHookRepository = sdkHook,
+        performAppAction = PerformAppActionUseCase(installedApps, appControl, channel),
         componentIndex = index,
+        sdkIndex = sdkIndex,
         batches = batches,
         controlComponent = ControlComponentUseCase(control, layers, fakeOperationRecorder(), review),
         layersFor = layers,
@@ -167,7 +184,7 @@ internal class RuleDetailFixture(dispatcher: CoroutineDispatcher) {
         channel = channel,
         userDataRepository = userData,
         cpuDispatcher = dispatcher,
-        ruleId = TRACKER.id.toString(),
+        ruleId = ruleId,
         tab = "applicable_app",
     )
 

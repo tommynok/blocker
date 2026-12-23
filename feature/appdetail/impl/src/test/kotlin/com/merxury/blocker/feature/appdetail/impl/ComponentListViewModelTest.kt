@@ -164,7 +164,8 @@ class ComponentListViewModelTest {
         assertThat(state.message).isEqualTo(ListMessage.RefreshFailed(ReadFailure.RulesUnreadable(PACKAGE)))
         assertThat(state.isRefreshing).isFalse()
 
-        viewModel.onMessageShown()
+        val shown = checkNotNull(state.message)
+        viewModel.onMessageShown(shown)
         assertThat(viewModel.uiState.value.message).isNull()
     }
 
@@ -202,7 +203,7 @@ class ComponentListViewModelTest {
         assertThat(viewModel.uiState.value.matchedRules).isEqualTo(MatchedRulesUiState.Loading)
         assertThat(viewModel.uiState.value.tabs.items).contains(AppDetailTabs.Sdk)
 
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-7", legacyRuleId = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
 
         val rule = (viewModel.uiState.value.matchedRules as MatchedRulesUiState.Loaded).rules.single()
         assertThat(rule.rows.map { it.id }).containsExactly(id("firebase.Messaging"))
@@ -224,7 +225,7 @@ class ComponentListViewModelTest {
 
     @Test
     fun givenShownRows_whenSearchingOrRefreshing_thenNeitherSortedNorMatchedAgain() = runTest {
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-7", legacyRuleId = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
         fixture.sendComponents(component("firebase.Messaging", type = ComponentType.SERVICE), component("Main"))
         show()
         val sorted = fixture.loaded()
@@ -332,7 +333,7 @@ class ComponentListViewModelTest {
 
     @Test
     fun givenSearchOnAComponentTab_whenTheMatchedRulesTabIsSelected_thenSearchModeEnds() = runTest {
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-7", legacyRuleId = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
         fixture.sendComponents(component("firebase.Receiver", type = ComponentType.RECEIVER), component("Main"))
         show()
         viewModel.setSearchMode(true)
@@ -549,7 +550,7 @@ class ComponentListViewModelTest {
 
     @Test
     fun givenSearchOnComponentTab_whenQueryMatchesNothingInCurrentTab_thenTabStaysVisibleAndSelected() = runTest {
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-7", legacyRuleId = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
         fixture.sendComponents(
             component("BootReceiver", type = ComponentType.RECEIVER),
             component("firebase.SyncService", type = ComponentType.SERVICE),
@@ -660,7 +661,7 @@ class ComponentListViewModelTest {
 
     @Test
     fun givenMatchingGeneralRule_whenShown_thenItsComponentsAreGrouped() = runTest {
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 7, name = "Firebase", iconUrl = "/files/catalog/icon-1/icon/firebase.png", searchKeyword = listOf("firebase"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-7", legacyRuleId = 7, name = "Firebase", iconUrl = "/files/catalog/icon-1/icon/firebase.png", searchKeyword = listOf("firebase"))))
         fixture.sendComponents(component("firebase.Messaging", type = ComponentType.SERVICE, ifw = IfwBlock.BLOCKED), component("Main"))
 
         show()
@@ -725,7 +726,7 @@ class ComponentListViewModelTest {
 
     @Test
     fun givenSelectionMode_whenTheMatchedRulesTabIsSelected_thenSelectionModeEnds() = runTest {
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-7", legacyRuleId = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
         fixture.sendComponents(component("firebase.Receiver", type = ComponentType.RECEIVER))
         show()
         viewModel.setSelectionMode(true)
@@ -756,8 +757,8 @@ class ComponentListViewModelTest {
     fun givenMatchedRulesTab_whenItsPageIsTaken_thenEveryMatchedComponentOnce() = runTest {
         fixture.rules.sendRuleList(
             listOf(
-                GeneralRule(id = 1, name = "Firebase", searchKeyword = listOf("firebase")),
-                GeneralRule(id = 2, name = "Messaging", searchKeyword = listOf("messaging")),
+                GeneralRule(id = "rule-1", legacyRuleId = 1, name = "Firebase", searchKeyword = listOf("firebase")),
+                GeneralRule(id = "rule-2", legacyRuleId = 2, name = "Messaging", searchKeyword = listOf("messaging")),
             ),
         )
         fixture.sendComponents(
@@ -783,8 +784,8 @@ class ComponentListViewModelTest {
         fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
         fixture.rules.sendRuleList(
             listOf(
-                GeneralRule(id = 24, name = "Google Ads (Localized)", iconUrl = "/files/icon/google-ads.svg", searchKeyword = listOf("admob")),
-                GeneralRule(id = 99, name = "Legacy Tracker", searchKeyword = listOf("legacy")),
+                GeneralRule(id = "rule-24", legacyRuleId = 24, name = "Google Ads (Localized)", iconUrl = "/files/icon/google-ads.svg", searchKeyword = listOf("admob")),
+                GeneralRule(id = "rule-99", legacyRuleId = 99, name = "Legacy Tracker", searchKeyword = listOf("legacy")),
             ),
         )
         val adActivity = component("admob.AdActivity", type = ComponentType.ACTIVITY)
@@ -838,16 +839,18 @@ class ComponentListViewModelTest {
         val entries = (viewModel.uiState.value.matchedRules as MatchedRulesUiState.Loaded).rules
         assertThat(entries.map { it.title }).containsExactly(
             "Google Ads (Localized)",
-            "Example Analytics",
             "Legacy Tracker",
+            "Example Analytics",
         ).inOrder()
-        assertThat(entries[0].ruleId).isEqualTo(24)
+        assertThat(entries[0].ruleId).isEqualTo("rule-24")
         assertThat(entries[0].icon).isEqualTo(File("/files/icon/google-ads.svg"))
         assertThat(entries[0].rows.map { it.id }).containsExactly(adActivity.declaration.id)
         assertThat(entries[0].sharedRows.map { it.id }).containsExactly(sharedInit.declaration.id)
-        assertThat(entries[1].ruleId).isNull()
-        assertThat(entries[1].rows).isEmpty()
-        assertThat(entries[1].sharedRows).isEmpty()
+        assertThat(entries[1].ruleId).isEqualTo("rule-99")
+        assertThat(entries[1].rows.map { it.id }).containsExactly(legacyService.declaration.id)
+        assertThat(entries[2].ruleId).isNull()
+        assertThat(entries[2].rows).isEmpty()
+        assertThat(entries[2].sharedRows).isEmpty()
         // Page-level batch actions exclude shared components so blocking one SDK does not affect another.
         assertThat(viewModel.uiState.value.componentsOfSelectedPage())
             .containsExactly(adActivity.declaration.id, legacyService.declaration.id)
@@ -938,6 +941,68 @@ class ComponentListViewModelTest {
     }
 
     @Test
+    fun givenSdksShown_whenShownAgainMuchLater_thenTheyStayWhileTheAppIsScannedAgain() = runTest {
+        fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
+        fixture.sendComponents(component("ad.AdActivity", type = ComponentType.ACTIVITY))
+        fixture.sdkCode.result = SdkCodeResult.Scanned(listOf(sdkMatch("com.example.ads")), 1, 1L, true)
+        showThenLeave()
+        val rescan = CompletableDeferred<SdkCodeResult>()
+        fixture.sdkCode.handler = { rescan.await() }
+
+        val shown = showAgain()
+        runCurrent()
+        assertThat(fixture.sdkCode.scannedApps).hasSize(2)
+        assertThat(shown).doesNotContain(MatchedRulesUiState.Loading)
+        rescan.complete(SdkCodeResult.Scanned(listOf(sdkMatch("com.example.ads"), sdkMatch("com.example.maps")), 2, 1L, true))
+        runCurrent()
+
+        assertThat(shown).doesNotContain(MatchedRulesUiState.Loading)
+        assertThat(shown.map { state -> (state as MatchedRulesUiState.Loaded).rules.map { it.sdkId } }.distinct())
+            .containsExactly(listOf("com.example.ads"), listOf("com.example.ads", "com.example.maps")).inOrder()
+    }
+
+    @Test
+    fun givenSdksShown_whenTheCatalogChangesWhileAway_thenLoadingShowsUntilTheNewScan() = runTest {
+        fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
+        fixture.sendComponents(component("ad.AdActivity", type = ComponentType.ACTIVITY))
+        fixture.sdkCode.result = SdkCodeResult.Scanned(listOf(sdkMatch("com.example.ads")), 1, 1L, true)
+        showThenLeave()
+        val rescan = CompletableDeferred<SdkCodeResult>()
+        fixture.sdkCode.handler = { rescan.await() }
+        fixture.sdkCode.sendCatalogVersion(SdkCatalogVersion("sdk-scanner/2:new", fresh = true))
+
+        val shown = showAgain()
+        runCurrent()
+
+        assertThat(shown.last()).isEqualTo(MatchedRulesUiState.Loading)
+    }
+
+    private fun TestScope.showThenLeave() {
+        val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect() }
+        runCurrent()
+        screen.cancel()
+        advanceTimeBy(30_000)
+        runCurrent()
+    }
+
+    private fun TestScope.showAgain(): List<MatchedRulesUiState> {
+        val shown = mutableListOf<MatchedRulesUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { shown += it.matchedRules } }
+        return shown
+    }
+
+    private fun sdkMatch(id: String) = SdkMatch(
+        app = OWN_APP,
+        rule = SdkRule(id = id, name = id, match = listOf(SdkMatchClause(listOf("class:$id.Sdk")))),
+        initialization = emptyList(),
+        metadataReadable = true,
+        callers = emptyList(),
+        callersTruncated = false,
+        apkSetRevision = "apk-rev-1",
+        recognitionRevision = "sdk-scanner/2:old",
+    )
+
+    @Test
     fun givenRescanInProgress_whenCatalogChanges_thenClearsStaleMatchesUntilReplacementFinishes() = runTest {
         fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
         val adActivity = component("ad.AdActivity", type = ComponentType.ACTIVITY)
@@ -994,7 +1059,7 @@ class ComponentListViewModelTest {
         fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
         val sharedInit = component("shared.InitProvider", type = ComponentType.PROVIDER)
         fixture.sendComponents(sharedInit)
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 77, name = "Shared Keyword Rule", searchKeyword = listOf("InitProvider"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-77", legacyRuleId = 77, name = "Shared Keyword Rule", searchKeyword = listOf("InitProvider"))))
         val sdkRule = SdkRule(
             id = "com.example.ads",
             name = "Example Ads",
@@ -1034,7 +1099,7 @@ class ComponentListViewModelTest {
         val sentryProvider = component("sentry.SentryInitProvider", type = ComponentType.PROVIDER)
         fixture.sendComponents(sentryProvider)
         fixture.rules.sendRuleList(
-            listOf(GeneralRule(id = 473, name = "Sentry", iconUrl = "/files/icon/sentry.svg", searchKeyword = listOf("sentry"))),
+            listOf(GeneralRule(id = "rule-473", legacyRuleId = 473, name = "Sentry", iconUrl = "/files/icon/sentry.svg", searchKeyword = listOf("sentry"))),
         )
         val sentryRule = SdkRule(
             id = "rule-473",
@@ -1065,7 +1130,7 @@ class ComponentListViewModelTest {
         val entries = (viewModel.uiState.value.matchedRules as MatchedRulesUiState.Loaded).rules
         assertThat(entries.map { it.key }).containsExactly("sdk:rule-473")
         assertThat(entries.map { it.title }).containsExactly("Sentry")
-        assertThat(entries.single().ruleId).isEqualTo(473)
+        assertThat(entries.single().ruleId).isEqualTo("rule-473")
         assertThat(entries.single().icon).isEqualTo(File("/files/icon/sentry.svg"))
         assertThat(entries.single().rows.map { it.id }).containsExactly(sentryProvider.declaration.id)
         assertThat(viewModel.uiState.value.componentsOfSelectedPage()).containsExactly(sentryProvider.declaration.id)
@@ -1076,7 +1141,7 @@ class ComponentListViewModelTest {
         fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
         val cachedService = component("ad.AdEndpoint", type = ComponentType.SERVICE)
         fixture.sendComponents(cachedService)
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 42, name = "Example Ads Rule", searchKeyword = listOf("AdEndpoint"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-42", legacyRuleId = 42, name = "Example Ads Rule", searchKeyword = listOf("AdEndpoint"))))
         val adRule = SdkRule("com.example.ads", name = "Example Ads", match = listOf(SdkMatchClause(listOf("class:a.A"))))
         val manifestActivity = ComponentKey(cachedService.declaration.id, OWNER)
         fixture.sdkCode.result = SdkCodeResult.Scanned(
@@ -1152,7 +1217,7 @@ class ComponentListViewModelTest {
         fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
         val sharedInit = component("applovin.AppLovinInitProvider", type = ComponentType.PROVIDER)
         fixture.sendComponents(sharedInit)
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 101, name = "AppLovin", searchKeyword = listOf("applovin"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-101", legacyRuleId = 101, name = "AppLovin", searchKeyword = listOf("applovin"))))
         val rule = SdkRule(
             id = "rule-101",
             ruleId = 101,
@@ -1191,7 +1256,7 @@ class ComponentListViewModelTest {
         fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
         val hmsService = component("batch.plugin.hms.BatchHmsMessageService", type = ComponentType.SERVICE)
         fixture.sendComponents(hmsService)
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 328, name = "Batch", searchKeyword = listOf("batch."))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-328", legacyRuleId = 328, name = "Batch", searchKeyword = listOf("batch."))))
         val batchRule = SdkRule(
             id = "rule-328",
             ruleId = 328,
@@ -1231,7 +1296,7 @@ class ComponentListViewModelTest {
         fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
         val adActivity = component("google.ads.AdActivity", type = ComponentType.ACTIVITY)
         fixture.sendComponents(adActivity)
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 24, name = "Google Ads", searchKeyword = listOf("google.ads."))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-24", legacyRuleId = 24, name = "Google Ads", searchKeyword = listOf("google.ads."))))
         val adsRule = SdkRule(
             id = "rule-24",
             ruleId = 24,
@@ -1270,7 +1335,7 @@ class ComponentListViewModelTest {
         fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
         val staleKeywordActivity = component("google.ads.AdActivity", type = ComponentType.ACTIVITY)
         fixture.sendComponents(staleKeywordActivity)
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 24, name = "Google Ads", searchKeyword = listOf("google.ads."))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-24", legacyRuleId = 24, name = "Google Ads", searchKeyword = listOf("google.ads."))))
         val adsRule = SdkRule(
             id = "rule-24",
             ruleId = 24,
@@ -1318,7 +1383,7 @@ class ComponentListViewModelTest {
         val staleKeywordActivity = component("google.ads.AdActivity", type = ComponentType.ACTIVITY)
         val liveKeywordActivity = component("google.ads.LiveHelperActivity", type = ComponentType.ACTIVITY)
         fixture.sendComponents(liveNotificationActivity, staleKeywordActivity, liveKeywordActivity)
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 24, name = "Google Ads", searchKeyword = listOf("google.ads."))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-24", legacyRuleId = 24, name = "Google Ads", searchKeyword = listOf("google.ads."))))
         val adsRule = SdkRule(
             id = "rule-24",
             ruleId = 24,
@@ -1381,8 +1446,8 @@ class ComponentListViewModelTest {
         fixture.sendComponents(hmsPluginService, customTrackerService)
         fixture.rules.sendRuleList(
             listOf(
-                GeneralRule(id = 328, name = "Batch", searchKeyword = listOf("batch.")),
-                GeneralRule(id = 500, name = "Custom Tracker", searchKeyword = listOf("custom.tracker.")),
+                GeneralRule(id = "rule-328", legacyRuleId = 328, name = "Batch", searchKeyword = listOf("batch.")),
+                GeneralRule(id = "rule-500", legacyRuleId = 500, name = "Custom Tracker", searchKeyword = listOf("custom.tracker.")),
             ),
         )
         fixture.sdkCode.result = SdkCodeResult.Unavailable(
@@ -1393,7 +1458,7 @@ class ComponentListViewModelTest {
         viewModel.selectTab(AppDetailTabs.Sdk)
 
         val entries = (viewModel.uiState.value.matchedRules as MatchedRulesUiState.Loaded).rules
-        assertThat(entries.map { it.key }).containsExactly("rule:500")
+        assertThat(entries.map { it.key }).containsExactly("rule:rule-500")
         assertThat(entries.single().rows.map { it.id }).containsExactly(customTrackerService.declaration.id)
         assertThat(viewModel.uiState.value.componentsOfSelectedPage()).containsExactly(customTrackerService.declaration.id)
     }
@@ -1407,7 +1472,7 @@ class ComponentListViewModelTest {
         fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
         val firebaseService = component("firebase.Messaging", type = ComponentType.SERVICE)
         fixture.sendComponents(firebaseService)
-        fixture.rules.sendRuleList(listOf(GeneralRule(id = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
+        fixture.rules.sendRuleList(listOf(GeneralRule(id = "rule-7", legacyRuleId = 7, name = "Firebase", searchKeyword = listOf("firebase"))))
 
         show()
         runCurrent()
@@ -1421,5 +1486,43 @@ class ComponentListViewModelTest {
         val entries = (viewModel.uiState.value.matchedRules as MatchedRulesUiState.Loaded).rules
         assertThat(entries.map { it.title }).containsExactly("Firebase")
         assertThat(fixture.sdkCode.scannedApps).isEmpty()
+    }
+
+    @Test
+    fun givenStandaloneSdkPresentInCatalog_whenShown_thenExposesCanonicalRuleIdForNavigation() = runTest {
+        fixture.installedApps.sendApps(listOf(installedApp(OWN_APP)))
+        fixture.sendComponents(component("Main"))
+        fixture.rules.sendRuleList(
+            listOf(GeneralRule(id = "com.posthog.posthog.android", name = "PostHog Android")),
+        )
+        val posthogRule = SdkRule(
+            id = "com.posthog.posthog.android",
+            name = "PostHog Android",
+            match = listOf(SdkMatchClause(listOf("class:com.posthog.PostHog"))),
+        )
+        fixture.sdkCode.result = SdkCodeResult.Scanned(
+            matches = listOf(
+                SdkMatch(
+                    app = OWN_APP,
+                    rule = posthogRule,
+                    initialization = emptyList(),
+                    metadataReadable = true,
+                    callers = emptyList(),
+                    callersTruncated = false,
+                    apkSetRevision = "apk-rev-1",
+                    recognitionRevision = "sdk-scanner/3:abc",
+                ),
+            ),
+            supportedCount = 1,
+            sequence = 1L,
+            fresh = true,
+        )
+
+        show()
+        viewModel.selectTab(AppDetailTabs.Sdk)
+
+        val entry = (viewModel.uiState.value.matchedRules as MatchedRulesUiState.Loaded).rules.single()
+        assertThat(entry.ruleId).isEqualTo("com.posthog.posthog.android")
+        assertThat(entry.title).isEqualTo("PostHog Android")
     }
 }

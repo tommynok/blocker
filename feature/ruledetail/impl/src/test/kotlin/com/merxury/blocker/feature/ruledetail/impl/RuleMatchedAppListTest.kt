@@ -32,6 +32,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -52,6 +53,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.merxury.blocker.core.ui.R.string as uiString
+import com.merxury.blocker.feature.ruledetail.api.R.string as ruledetailString
 
 /** The matched apps open their detail for their user and their switches ask for the change. */
 @RunWith(RobolectricTestRunner::class)
@@ -63,6 +65,7 @@ class RuleMatchedAppListTest {
     private val opened = mutableListOf<AppKey>()
     private val switched = mutableListOf<Pair<ComponentKey, Boolean>>()
     private val blocked = mutableListOf<AppKey>()
+    private val toggledInit = mutableListOf<Pair<AppKey, Boolean>>()
     private val component = id("com.w", "Work")
     private val workApp = MatchedApp(
         app = AppKey("com.w", WORK),
@@ -76,6 +79,7 @@ class RuleMatchedAppListTest {
         onSwitchSettled = { id, request -> settled += id to request },
         onBlockAll = { blocked += it.app },
         onOpenApp = { opened += it },
+        onToggleSdkInit = { app, allow -> toggledInit += app to allow },
     )
 
     private val key = ComponentKey(component, WORK)
@@ -93,7 +97,7 @@ class RuleMatchedAppListTest {
         }
     }
 
-    private fun text(id: Int) = composeTestRule.activity.getString(id)
+    private fun text(id: Int, vararg args: Any) = composeTestRule.activity.getString(id, *args)
 
     @Test
     fun givenWorkApp_whenOpened_thenItsDetailOpensForTheWorkProfile() {
@@ -230,5 +234,98 @@ class RuleMatchedAppListTest {
         composeTestRule.onNodeWithText(text(uiString.core_ui_copy_name)).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(uiString.core_ui_stop_service)).assertDoesNotExist()
         composeTestRule.onNodeWithText(text(uiString.core_ui_running)).assertDoesNotExist()
+    }
+
+    @Test
+    fun givenZeroComponentMatchedApp_whenShown_thenTappingOpensAppDetailAndHidesBatchActions() {
+        val dexOnlyApp = workApp.copy(rows = emptyList())
+        composeTestRule.setContent {
+            BlockerTheme {
+                RuleMatchedAppList(
+                    ruleMatchedAppListUiState = MatchedAppsUiState.Loaded(listOf(dexOnlyApp)),
+                    actions = actions,
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithContentDescription(text(uiString.core_ui_expand_list)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(text(ruledetailString.feature_ruledetail_api_code_only_no_components)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Work app").performClick()
+        assertThat(opened).containsExactly(AppKey("com.w", WORK))
+
+        composeTestRule.onNodeWithContentDescription(text(uiString.core_ui_more_menu)).performClick()
+        composeTestRule.onNodeWithText(text(uiString.core_ui_open_app_detail)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(uiString.core_ui_block_all_components)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(text(uiString.core_ui_enable_all_components)).assertDoesNotExist()
+    }
+
+    @Test
+    fun givenZeroComponentMatchedAppWithInitControl_whenExpandedAndToggled_thenShowsInitSwitchAndBlockedSubtitle() {
+        var hookApp by mutableStateOf(
+            MatchedApp(
+                app = AppKey("com.a", OWNER),
+                label = "Alpha",
+                icon = null,
+                rows = emptyList(),
+                hookSupported = true,
+                initBlocked = false,
+            ),
+        )
+        composeTestRule.setContent {
+            BlockerTheme {
+                RuleMatchedAppList(
+                    ruleMatchedAppListUiState = MatchedAppsUiState.Loaded(listOf(hookApp)),
+                    ruleName = "Firebase Analytics",
+                    actions = actions,
+                )
+            }
+        }
+
+        // Collapsed row shows "Initialization control" and does not navigate to app detail on tap.
+        composeTestRule.onNodeWithText(text(uiString.core_ui_sdk_hook_init_control)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("rule:hookSwitch:com.a").assertDoesNotExist()
+
+        // Expanding reveals the Allow initialization switch directly inside Rule Detail.
+        composeTestRule.onNodeWithText("Alpha").performClick()
+        assertThat(opened).isEmpty()
+        composeTestRule.onNodeWithText(text(uiString.core_ui_sdk_hook_allow_init)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("rule:hookSwitch:com.a").assertIsDisplayed().assertIsOn().performClick()
+        assertThat(toggledInit).containsExactly(AppKey("com.a", OWNER) to false)
+
+        // Updating state to blocked updates switch and row subtitle to "Initialization blocked".
+        hookApp = hookApp.copy(initBlocked = true)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("rule:hookSwitch:com.a").assertIsOff()
+        composeTestRule.onNodeWithText(text(uiString.core_ui_sdk_hook_init_blocked)).assertIsDisplayed()
+    }
+
+    @Test
+    fun givenHookableAppWithComponents_whenExpanded_thenShowsInitSwitchComponentsHeaderAndCompactSubtitle() {
+        val ownApp = MatchedApp(
+            app = AppKey("com.a", OWNER),
+            label = "Alpha",
+            icon = null,
+            rows = listOf(ComponentRow(id("com.a", "Main"), ComponentType.SERVICE, enabled = true)),
+            hookSupported = true,
+            initBlocked = true,
+        )
+        composeTestRule.setContent {
+            BlockerTheme {
+                RuleMatchedAppList(
+                    ruleMatchedAppListUiState = MatchedAppsUiState.Loaded(listOf(ownApp)),
+                    ruleName = "Firebase Analytics",
+                    actions = actions,
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText(
+            "${text(uiString.core_ui_sdk_blocked_ratio, 0, 1)} · ${text(uiString.core_ui_sdk_hook_init_blocked)}",
+        ).assertIsDisplayed()
+
+        composeTestRule.onNodeWithText("Alpha").performClick()
+        composeTestRule.onNodeWithTag("rule:hookSwitch:com.a").assertIsDisplayed().assertIsOff()
+        composeTestRule.onNodeWithText(text(uiString.core_ui_sdk_components_section, 1)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Main").assertIsDisplayed()
     }
 }

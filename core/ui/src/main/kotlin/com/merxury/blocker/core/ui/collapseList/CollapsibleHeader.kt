@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,22 +30,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest.Builder
-import coil3.request.error
-import coil3.request.placeholder
 import com.merxury.blocker.core.designsystem.component.BlockerAppTopBarMenu
 import com.merxury.blocker.core.designsystem.component.BlockerBodyLargeText
 import com.merxury.blocker.core.designsystem.component.BlockerBodyMediumText
 import com.merxury.blocker.core.designsystem.component.DropDownMenuItem
 import com.merxury.blocker.core.designsystem.component.PreviewThemes
+import com.merxury.blocker.core.designsystem.component.expandable
 import com.merxury.blocker.core.designsystem.icon.BlockerIcons
 import com.merxury.blocker.core.designsystem.theme.BlockerTheme
 import com.merxury.blocker.core.ui.R.string
 import com.merxury.blocker.core.ui.previewparameter.previewComponentRows
+import com.merxury.blocker.core.ui.rule.SdkOrRuleIcon
 
 /**
  * The header of a group of components that can be expanded: its icon, title and counts, and a
@@ -74,9 +71,13 @@ fun CollapsibleHeader(
     onCardArrowClick: () -> Unit = {},
     batchActionsEnabled: Boolean = true,
     subtitle: String? = null,
+    annotatedSubtitle: AnnotatedString? = null,
     expandable: Boolean = true,
+    reserveExpandSlot: Boolean = true,
+    category: String? = null,
     showNavigation: Boolean = true,
     showBatchActions: Boolean = true,
+    onHeaderClick: (() -> Unit)? = null,
 ) {
     val expandIcon = if (expanded) {
         BlockerIcons.ExpandLess
@@ -92,11 +93,17 @@ fun CollapsibleHeader(
             add(DropDownMenuItem(string.core_ui_enable_all_components, onEnableAllClick, enabled = batchActionsEnabled))
         }
     }
+    val headerClick = when {
+        expandable -> onCardArrowClick
+        onHeaderClick != null -> onHeaderClick
+        else -> null
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .then(if (expandable) Modifier.clickable { onCardArrowClick() } else Modifier)
+            .then(if (expandable) Modifier.expandable(expanded = expanded, onToggle = onCardArrowClick) else Modifier)
+            .then(if (headerClick != null) Modifier.clickable(onClick = headerClick) else Modifier)
             .padding(vertical = 8.dp),
     ) {
         if (expandable) {
@@ -111,29 +118,31 @@ fun CollapsibleHeader(
                 )
             }
         } else {
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(if (reserveExpandSlot) 48.dp else 16.dp))
         }
-        AsyncImage(
-            modifier = Modifier.size(48.dp),
-            model = Builder(LocalContext.current)
-                .data(icon)
-                .error(BlockerIcons.Android)
-                .placeholder(BlockerIcons.Android)
-                .build(),
+        SdkOrRuleIcon(
+            icon = icon,
+            category = category,
             contentDescription = null,
         )
         Spacer(modifier = Modifier.width(16.dp))
         MatchedAppInfo(
             label = title,
-            subtitle = subtitle ?: stringResource(
-                id = string.core_ui_matched,
-                matchedCount,
-                blockedCount,
-                enabledCount,
-            ),
-            modifier = Modifier.fillMaxWidth(0.8f),
+            subtitle = if (annotatedSubtitle == null) {
+                subtitle ?: stringResource(
+                    id = string.core_ui_matched,
+                    matchedCount,
+                    blockedCount,
+                    enabledCount,
+                )
+            } else {
+                ""
+            },
+            annotatedSubtitle = annotatedSubtitle,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = if (items.isEmpty()) 16.dp else 0.dp),
         )
-        Spacer(modifier = Modifier.weight(1f))
         if (items.isNotEmpty()) {
             BlockerAppTopBarMenu(
                 menuIcon = BlockerIcons.MoreVert,
@@ -149,12 +158,19 @@ private fun MatchedAppInfo(
     label: String,
     subtitle: String,
     modifier: Modifier = Modifier,
+    annotatedSubtitle: AnnotatedString? = null,
 ) {
     Column(modifier) {
         BlockerBodyLargeText(
             text = label,
         )
-        if (subtitle.isNotEmpty()) {
+        if (annotatedSubtitle != null) {
+            if (annotatedSubtitle.isNotEmpty()) {
+                BlockerBodyMediumText(
+                    text = annotatedSubtitle,
+                )
+            }
+        } else if (subtitle.isNotEmpty()) {
             BlockerBodyMediumText(
                 text = subtitle,
             )

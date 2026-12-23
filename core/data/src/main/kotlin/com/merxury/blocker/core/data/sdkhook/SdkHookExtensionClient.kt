@@ -46,6 +46,9 @@ internal data class ExtensionBridgeReply(
     val syncApplied: Boolean = false,
     val publishedRevision: String? = null,
     val publishedBlockedSdkIds: Set<String> = emptySet(),
+    val publishedPolicyJson: String? = null,
+    val maxPolicySchemaVersion: Int = SdkHookContract.POLICY_SCHEMA_VERSION_V1,
+    val bridgeResponded: Boolean = false,
 )
 
 /** Narrow IPC client for communicating with the independent Blocker Extension Pack APK. */
@@ -107,10 +110,10 @@ internal class AndroidSdkHookExtensionClient internal constructor(
         val resolved = resolveAndVerifyExtension(expectedExtPackage, authority, isDebugBlocker)
         if (resolved != null) return@withContext ExtensionBridgeReply(resolved)
 
-        val first = invokeProvider(authority, method, targetPackage, policyJson)
+        val first = invokeProvider(expectedExtPackage, authority, method, targetPackage, policyJson)
         if (first.status == SdkHookExtensionStatus.NotActive && retryDelayMs > 0L) {
             delay(retryDelayMs)
-            return@withContext invokeProvider(authority, method, targetPackage, policyJson)
+            return@withContext invokeProvider(expectedExtPackage, authority, method, targetPackage, policyJson)
         }
         first
     }
@@ -125,7 +128,23 @@ internal class AndroidSdkHookExtensionClient internal constructor(
             pm.resolveContentProvider(authority, 0)
         } catch (_: SecurityException) {
             null
-        } ?: return SdkHookExtensionStatus.NotInstalled
+        }
+        if (providerInfo == null) {
+            if (!isPackageInstalled(pm, expectedExtPackage)) {
+                return SdkHookExtensionStatus.NotInstalled
+            }
+            return if (isTrustedExtension(pm, expectedExtPackage, isDebugBlocker)) {
+                Timber.w(
+                    "Extension package %s is installed but bridge authority %s is disabled or unresolved",
+                    expectedExtPackage,
+                    authority,
+                )
+                SdkHookExtensionStatus.BridgeUnavailable
+            } else {
+                Timber.w("Extension package %s failed signing certificate verification", expectedExtPackage)
+                SdkHookExtensionStatus.Untrusted
+            }
+        }
 
         if (providerInfo.packageName != expectedExtPackage) {
             Timber.w("Extension bridge authority %s resolved to unexpected package %s", authority, providerInfo.packageName)
@@ -135,16 +154,7 @@ internal class AndroidSdkHookExtensionClient internal constructor(
             return SdkHookExtensionStatus.Untrusted
         }
 
-        val extCerts = signingCertSha256s(pm, expectedExtPackage)
-        if (extCerts.isEmpty()) return SdkHookExtensionStatus.Untrusted
-
-        val ownCerts = signingCertSha256s(pm, context.packageName)
-        val trustedBySameSigner = ownCerts.isNotEmpty() && extCerts.any { it in ownCerts }
-        val trustedByReleaseAnchor = !isDebugBlocker &&
-            trustedReleaseExtensionCerts.isNotEmpty() &&
-            extCerts.any { it in trustedReleaseExtensionCerts }
-
-        return if (trustedBySameSigner || trustedByReleaseAnchor) {
+        return if (isTrustedExtension(pm, expectedExtPackage, isDebugBlocker)) {
             null
         } else {
             Timber.w("Extension package %s failed signing certificate verification", expectedExtPackage)
@@ -152,7 +162,34 @@ internal class AndroidSdkHookExtensionClient internal constructor(
         }
     }
 
+    private fun isTrustedExtension(
+        pm: PackageManager,
+        expectedExtPackage: String,
+        isDebugBlocker: Boolean,
+    ): Boolean {
+        val extCerts = signingCertSha256s(pm, expectedExtPackage)
+        if (extCerts.isEmpty()) return false
+
+        val ownCerts = signingCertSha256s(pm, context.packageName)
+        val trustedBySameSigner = ownCerts.isNotEmpty() && extCerts.any { it in ownCerts }
+        val trustedByReleaseAnchor = !isDebugBlocker &&
+            trustedReleaseExtensionCerts.isNotEmpty() &&
+            extCerts.any { it in trustedReleaseExtensionCerts }
+        return trustedBySameSigner || trustedByReleaseAnchor
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isPackageInstalled(pm: PackageManager, packageName: String): Boolean = try {
+        pm.getPackageInfo(packageName, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
     private fun invokeProvider(
+        expectedExtPackage: String,
         authority: String,
         method: String,
         targetPackage: String,
@@ -178,7 +215,12 @@ internal class AndroidSdkHookExtensionClient internal constructor(
             return ExtensionBridgeReply(SdkHookExtensionStatus.Untrusted)
         } catch (e: IllegalArgumentException) {
             Timber.w(e, "Extension bridge authority %s unavailable", authority)
-            return ExtensionBridgeReply(SdkHookExtensionStatus.NotInstalled)
+            val status = if (isPackageInstalled(context.packageManager, expectedExtPackage)) {
+                SdkHookExtensionStatus.BridgeUnavailable
+            } else {
+                SdkHookExtensionStatus.NotInstalled
+            }
+            return ExtensionBridgeReply(status)
         } catch (e: RuntimeException) {
             Timber.w(e, "Extension bridge IPC call %s failed", method)
             return ExtensionBridgeReply(SdkHookExtensionStatus.StorageFailed)
@@ -208,11 +250,18 @@ internal class AndroidSdkHookExtensionClient internal constructor(
             else -> SdkHookExtensionStatus.Incompatible
         }
         val blockedIds = reply.getStringArrayList(SdkHookContract.KEY_BLOCKED_SDK_IDS).orEmpty().toSet()
+        val maxPolicySchemaVersion = reply.getInt(
+            SdkHookContract.KEY_MAX_POLICY_SCHEMA_VERSION,
+            SdkHookContract.POLICY_SCHEMA_VERSION_V1,
+        ).coerceAtLeast(SdkHookContract.POLICY_SCHEMA_VERSION_V1)
         return ExtensionBridgeReply(
             status = status,
             syncApplied = reply.getBoolean(SdkHookContract.KEY_SYNC_APPLIED, false),
             publishedRevision = reply.getString(SdkHookContract.KEY_POLICY_REVISION),
             publishedBlockedSdkIds = blockedIds,
+            publishedPolicyJson = reply.getString(SdkHookContract.KEY_POLICY_JSON),
+            maxPolicySchemaVersion = maxPolicySchemaVersion,
+            bridgeResponded = true,
         )
     }
 

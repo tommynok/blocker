@@ -29,6 +29,8 @@ import com.merxury.blocker.core.domain.control.BatchRun
 import com.merxury.blocker.core.domain.control.ComponentBatchRunner
 import com.merxury.blocker.core.domain.control.GetControlLayersUseCase
 import com.merxury.blocker.core.domain.rule.GeneralRuleMatcher
+import com.merxury.blocker.core.domain.rule.SdkIndex
+import com.merxury.blocker.core.domain.rule.SdkIndexState
 import com.merxury.blocker.core.domain.search.ComponentIndex
 import com.merxury.blocker.core.domain.search.IndexState
 import com.merxury.blocker.core.model.component.ComponentDeclaration
@@ -36,6 +38,7 @@ import com.merxury.blocker.core.model.component.ComponentKey
 import com.merxury.blocker.core.model.component.UserId
 import com.merxury.blocker.core.model.control.ControlGoal
 import com.merxury.blocker.core.model.data.GeneralRule
+import com.merxury.blocker.core.model.data.normalizeGeneralRuleId
 import com.merxury.blocker.core.model.privileged.ChannelState
 import com.merxury.blocker.core.privileged.PrivilegedChannel
 import com.merxury.blocker.core.ui.ProcessingProgress
@@ -45,6 +48,7 @@ import com.merxury.blocker.core.ui.control.batchSummary
 import com.merxury.blocker.core.ui.control.enqueue
 import com.merxury.blocker.core.ui.data.UiMessage
 import com.merxury.blocker.core.ui.data.toErrorMessage
+import com.merxury.blocker.core.ui.rule.SDK_CATEGORY_ORDER
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -52,11 +56,13 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -64,6 +70,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
@@ -84,6 +91,7 @@ class GeneralRulesViewModel @AssistedInject constructor(
     private val searchRule: SearchGeneralRuleUseCase,
     private val ruleMatcher: GeneralRuleMatcher,
     private val componentIndex: ComponentIndex,
+    private val sdkIndex: SdkIndex,
     private val batches: ComponentBatchRunner,
     private val layersFor: GetControlLayersUseCase,
     private val channel: PrivilegedChannel,
@@ -97,12 +105,18 @@ class GeneralRulesViewModel @AssistedInject constructor(
     private val gathering = MutableStateFlow<ControlGoal?>(null)
     private val messages = MutableStateFlow<List<QueuedControlMessage>>(emptyList())
     private var nextMessageId = 0L
+    private var shownRules: Pair<UserId, GeneralRuleUiState.Success>? = null
 
     // Key used to save and retrieve the currently selected rule id from saved state.
     private val selectedRuleIdKey = "selectedRuleIdKey"
-    private val selectedRuleId: StateFlow<String?> = savedStateHandle.getStateFlow(
+    private val selectedCategoryKey = "selectedCategoryKey"
+    private val selectedRuleId: Flow<String?> = savedStateHandle.getStateFlow<String?>(
         key = selectedRuleIdKey,
-        initialValue = initialRuleId,
+        initialValue = initialRuleId.takeIf { it.isNotBlank() }?.let(::normalizeGeneralRuleId) ?: initialRuleId,
+    ).map { it?.takeIf(String::isNotBlank)?.let(::normalizeGeneralRuleId) ?: it }.distinctUntilChanged()
+    private val selectedCategory: Flow<String?> = savedStateHandle.getStateFlow<String?>(
+        key = selectedCategoryKey,
+        initialValue = null,
     )
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -115,6 +129,7 @@ class GeneralRulesViewModel @AssistedInject constructor(
         .retryWhen { e, _ ->
             if (e is CancellationException) return@retryWhen false
             Timber.e(e, "Cannot load the general rules")
+            shownRules = null
             emit(GeneralRuleUiState.Error(e.toErrorMessage()))
             delay(RETRY_MILLIS)
             true
@@ -144,10 +159,15 @@ class GeneralRulesViewModel @AssistedInject constructor(
             initialValue = GeneralRulesScreenUiState(),
         )
 
-    /** Reads the selected user's apps into the component cache as privileged access allows. */
-    suspend fun keepFresh() {
-        combine(selectedUsers.selectedUser, channel.state) { user, _ -> user }
-            .collect(componentIndex::ensureIndexed)
+    /** Reads the selected user's apps into the component and SDK caches as privileged access allows. */
+    suspend fun keepFresh(): Unit = coroutineScope {
+        launch {
+            combine(selectedUsers.selectedUser, channel.state) { user, _ -> user }
+                .collect(componentIndex::ensureIndexed)
+        }
+        launch {
+            selectedUsers.selectedUser.collectLatest { user -> sdkIndex.keepScanned(user) }
+        }
     }
 
     fun dismissAlert() {
@@ -155,14 +175,29 @@ class GeneralRulesViewModel @AssistedInject constructor(
     }
 
     fun onRuleClick(ruleId: String?) {
-        savedStateHandle[selectedRuleIdKey] = ruleId
+        savedStateHandle[selectedRuleIdKey] = ruleId?.takeIf { it.isNotBlank() }?.let(::normalizeGeneralRuleId) ?: ruleId
     }
 
-    /** Changes what the rules match for the selected user and reports the batch outcome. */
-    fun controlAllComponents(enable: Boolean) {
+    fun selectCategory(category: String?) {
+        savedStateHandle[selectedCategoryKey] = category?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Changes what the currently visible matched rules match for the selected user and reports
+     * the batch outcome. If [expectedCategory] no longer matches the active category (for example,
+     * a refresh removed that category while confirmation was open), the call is ignored so the
+     * batch never silently expands to all categories.
+     */
+    fun controlAllComponents(
+        enable: Boolean,
+        expectedCategory: String? = (uiState.value.rules as? GeneralRuleUiState.Success)?.selectedCategory,
+    ) {
         val user = selectedUsers.selectedUser.value
         if (gathering.value != null || batches.current(BatchKey.GeneralRules(user)) != null) return
-        val shown = (uiState.value.rules as? GeneralRuleUiState.Success)?.matchedComponents.orEmpty()
+        val success = uiState.value.rules as? GeneralRuleUiState.Success ?: return
+        if (success.selectedCategory != expectedCategory) return
+        val shown = success.matchedComponents
+        val ruleIds = success.matchedRuleIds
         val selected = shown.filterKeys { it.userId == user }
         if (selected.isEmpty()) {
             tell(ControlMessage.NoComponents)
@@ -175,7 +210,7 @@ class GeneralRulesViewModel @AssistedInject constructor(
         viewModelScope.launch {
             try {
                 val started = try {
-                    startBatch(user, goal, targets)
+                    startBatch(user, goal, targets, ruleIds)
                 } finally {
                     gathering.value = null
                 }
@@ -203,10 +238,14 @@ class GeneralRulesViewModel @AssistedInject constructor(
         user: UserId,
         goal: ControlGoal,
         shown: Map<ComponentKey, ComponentDeclaration>,
+        ruleIds: Set<String>,
     ): StartedBatch? {
         val layers = layersFor(goal)
         val current = componentIndex.readWhenIndexed(user) {
-            ruleMatcher.matches(user).first().allComponents.map { it.declaration }
+            val latest = ruleMatcher.matches(user).first()
+            ruleIds.flatMap { ruleId ->
+                latest.componentsOf(ruleId).map { it.declaration }
+            }.distinctBy { it.id }
         } ?: shown.values
         val targets = shown.keys.filterNot(batches::isInFlight).toSet()
         if (targets.isEmpty()) return null
@@ -234,30 +273,55 @@ class GeneralRulesViewModel @AssistedInject constructor(
      */
     private fun rulesOf(user: UserId): Flow<GeneralRuleUiState> = combine(
         searchRule(user).map { results ->
-            val components = buildMap {
-                results.rules.forEach { rule ->
-                    results.matches.componentsOf(rule.id).forEach { put(ComponentKey(it.declaration.id, user), it.declaration) }
-                }
+            val componentsByRule = results.rules.associate { rule ->
+                rule.id to results.matches.componentsOf(rule.id).map { it.declaration }
             }
-            results.rules to components
+            results.rules to componentsByRule
         },
         componentIndex.state(user),
+        sdkIndex.state(user),
         selectedRuleId,
-    ) { (rules, components), index, selected ->
+        selectedCategory,
+    ) { (rules, componentsByRule), index, sdkState, selected, category ->
         if (index is IndexState.Failed) {
             GeneralRuleUiState.Error(index.exception.toErrorMessage())
         } else {
+            val allMatched = rules.filter { it.matchedAppCount > 0 }
+            val allUnmatched = rules.filter { it.matchedAppCount == 0 }
+            val availableCategories = availableCategoriesFor(allMatched, allUnmatched, category)
+            val activeCategory = category?.takeIf { it in availableCategories }
+            val filteredMatched = if (activeCategory == null) {
+                allMatched
+            } else {
+                allMatched.filter { it.category == activeCategory }
+            }
+            val filteredUnmatched = if (activeCategory == null) {
+                allUnmatched
+            } else {
+                allUnmatched.filter { it.category == activeCategory }
+            }
+            val filteredComponents = buildMap {
+                filteredMatched.forEach { rule ->
+                    componentsByRule[rule.id].orEmpty().forEach { declaration ->
+                        put(ComponentKey(declaration.id, user), declaration)
+                    }
+                }
+            }
             GeneralRuleUiState.Success(
-                matchedRules = rules.filter { it.matchedAppCount > 0 },
-                unmatchedRules = rules.filter { it.matchedAppCount == 0 },
-                matchProgress = index.progress(),
-                batchActionsEnabled = index is IndexState.Indexed,
-                matchedComponents = components,
+                matchedRules = filteredMatched,
+                unmatchedRules = filteredUnmatched,
+                matchProgress = progressOf(index, sdkState),
                 selectedRuleId = selected,
+                selectedCategory = activeCategory,
+                availableCategories = availableCategories,
+                batchActionsEnabled = index is IndexState.Indexed && filteredComponents.isNotEmpty(),
+                matchedComponents = filteredComponents,
+                matchedRuleIds = filteredMatched.mapTo(mutableSetOf()) { it.id },
             )
         }
     }
-        .onStart { emit(GeneralRuleUiState.Loading) }
+        .onEach { state -> shownRules = (state as? GeneralRuleUiState.Success)?.let { user to it } }
+        .onStart { emit(shownRules?.takeIf { it.first == user }?.second ?: GeneralRuleUiState.Loading) }
 
     private fun tell(message: ControlMessage) {
         val queued = QueuedControlMessage(nextMessageId++, message)
@@ -276,6 +340,16 @@ class GeneralRulesViewModel @AssistedInject constructor(
 
 /** How long the rules wait after a failure before they are read again. */
 private const val RETRY_MILLIS = 5_000L
+
+/** How far the reading of the user's apps into the component and SDK caches got, from 0 to 1. */
+private fun progressOf(componentState: IndexState, sdkState: SdkIndexState): Float {
+    val componentProgress = componentState.progress()
+    if (componentState !is IndexState.Indexed) return componentProgress
+    return when (sdkState) {
+        is SdkIndexState.Scanning -> if (sdkState.total == 0) 0F else sdkState.done.toFloat() / sdkState.total
+        SdkIndexState.Idle, is SdkIndexState.Ready -> 1F
+    }
+}
 
 /** How far the reading of the user's apps into the cache got, from 0 to 1. */
 private fun IndexState.progress(): Float = when (this) {
@@ -311,9 +385,34 @@ sealed interface GeneralRuleUiState {
         val unmatchedRules: List<GeneralRule>,
         val matchProgress: Float = 0F,
         val selectedRuleId: String? = null,
+        val selectedCategory: String? = null,
+        val availableCategories: List<String> = availableCategoriesFor(matchedRules, unmatchedRules, selectedCategory),
         val batchActionsEnabled: Boolean = matchProgress == 1F,
         internal val matchedComponents: Map<ComponentKey, ComponentDeclaration> = emptyMap(),
+        internal val matchedRuleIds: Set<String> = matchedRules.mapTo(mutableSetOf()) { it.id },
     ) : GeneralRuleUiState
 
     data class Error(val error: UiMessage) : GeneralRuleUiState
+}
+
+/**
+ * Categories to show in the filter row: prefers categories present in [matchedRules] so every
+ * chip surfaces installed matches immediately, falling back to [unmatchedRules] when no rules
+ * are matched yet, while keeping any active [selectedCategory] selectable.
+ */
+internal fun availableCategoriesFor(
+    matchedRules: List<GeneralRule>,
+    unmatchedRules: List<GeneralRule>,
+    selectedCategory: String? = null,
+): List<String> {
+    val source = if (matchedRules.isNotEmpty()) matchedRules else unmatchedRules
+    val present = buildSet {
+        source.forEach { it.category?.let(::add) }
+        if (selectedCategory != null &&
+            (matchedRules.any { it.category == selectedCategory } || unmatchedRules.any { it.category == selectedCategory })
+        ) {
+            add(selectedCategory)
+        }
+    }
+    return SDK_CATEGORY_ORDER.filter { it in present }
 }

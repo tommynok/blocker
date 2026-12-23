@@ -21,6 +21,7 @@ import com.merxury.blocker.core.model.component.AppKey
 import com.merxury.blocker.core.model.component.ComponentId
 import com.merxury.blocker.core.model.component.ComponentKey
 import com.merxury.blocker.core.model.sdk.SdkComponent
+import com.merxury.blocker.core.model.sdk.SdkDexCoverage
 import com.merxury.blocker.core.model.sdk.SdkEntryPoint
 import com.merxury.blocker.core.model.sdk.SdkEvidence
 import com.merxury.blocker.core.model.sdk.SdkInitSpec
@@ -57,6 +58,11 @@ internal class SdkCodeMatches(
         components = identities.flatMapTo(mutableSetOf()) { it.rule.components + it.rule.sharedComponents },
         automatic = if (includeStartup) identities.flatMapTo(mutableSetOf()) { it.automatic } else emptySet(),
         fallbackLookup = index.hasExclusiveComponents,
+        fallbackAutomaticProviders = if (includeStartup && index.hasExclusiveComponents) {
+            index.exclusiveAutomaticProviders
+        } else {
+            emptySet()
+        },
     )
 
     fun resolve(
@@ -85,21 +91,39 @@ internal class SdkCodeMatches(
             } else {
                 emptyList()
             }
+            val definedInit = if (includeStartup) {
+                identity.entries
+                    .mapNotNull { defined(it, manifest) }
+                    .distinct()
+                    .sortedWith(compareBy({ it.route.ordinal }, { it.entryPoint.sortKey() }))
+            } else {
+                emptyList()
+            }
             val componentsReadable = manifest.declarationsReadable &&
                 identity.rule.components.none { it in manifest.unreadable } &&
                 identity.rule.sharedComponents.none { it in manifest.unreadable }
-            val hasAmbiguousStartupOwner = identity.entries.any { spec ->
-                spec.entryPoint.startupOwnerDescriptor() in evidence.ambiguousSdkTypes
+            val hasUnverifiedOrAmbiguousStartup = identity.entries.any { spec ->
+                spec.entryPoint.startupOwnerDescriptor() in evidence.ambiguousSdkTypes ||
+                    spec.entryPoint in evidence.unverifiedSignals
             }
             val startupReadable = includeStartup &&
+                evidence.dexCoverage == SdkDexCoverage.COMPLETE &&
                 manifest.declarationsReadable &&
-                !hasAmbiguousStartupOwner &&
+                !hasUnverifiedOrAmbiguousStartup &&
                 identity.automatic.none { it in manifest.unreadable }
+            val runnableProviders = if (includeStartup) {
+                identity.rule.components.filterTo(LinkedHashSet()) { it in manifest.automatic }
+            } else {
+                emptySet()
+            }
             val match = SdkMatch(
                 app = app,
                 rule = identity.rule,
                 evidence = SdkEvidence.CODE,
+                dexCoverage = evidence.dexCoverage,
                 initialization = observedInit,
+                definedInitialization = definedInit,
+                runnableAutomaticProviders = runnableProviders,
                 metadataReadable = componentsReadable,
                 startupMetadataReadable = startupReadable,
                 callers = methods.flatMap { evidence.callers[it].orEmpty() }
@@ -116,12 +140,22 @@ internal class SdkCodeMatches(
             for (position in index.manifestCandidatePositions(manifest.allDeclared)) {
                 if (!matchedPositions.add(position)) continue
                 val rule = index.rules[position]
+                val componentsReadable = manifest.declarationsReadable &&
+                    rule.components.none { it in manifest.unreadable } &&
+                    rule.sharedComponents.none { it in manifest.unreadable }
+                val runnableProviders = if (includeStartup) {
+                    rule.components.filterTo(LinkedHashSet()) { it in manifest.automatic }
+                } else {
+                    emptySet()
+                }
                 val match = SdkMatch(
                     app = app,
                     rule = rule,
                     evidence = SdkEvidence.EXCLUSIVE_MANIFEST,
+                    dexCoverage = evidence.dexCoverage,
                     initialization = emptyList(),
-                    metadataReadable = true,
+                    runnableAutomaticProviders = runnableProviders,
+                    metadataReadable = componentsReadable,
                     startupMetadataReadable = false,
                     callers = emptyList(),
                     callersTruncated = false,
@@ -153,6 +187,32 @@ internal class SdkCodeMatches(
             val method = evidence.methods[target] ?: return null
             // The scanner records the target even when it drops the caller details.
             if (method !in evidence.callers && method !in evidence.truncatedTargets) return null
+            when (method.dispatch) {
+                SdkDispatch.STATIC -> SdkEntryPoint.StaticMethod(method.descriptor)
+                SdkDispatch.INTERFACE, SdkDispatch.VIRTUAL -> SdkEntryPoint.InstanceMethod(method.descriptor)
+            }
+        }
+        return SdkInitialization(
+            route = spec.route,
+            entryPoint = entry,
+            concrete = entry is SdkEntryPoint.Initializer || target in evidence.hookableSignals,
+        )
+    }
+
+    private fun defined(spec: SdkInitSpec, manifest: SdkManifest): SdkInitialization? {
+        val target = spec.entryPoint
+        val entry = if (spec.route == SdkStartup.AUTOMATIC) {
+            val name = target.substringAfterLast(':')
+            if (!spec.hasAutomaticClass(evidence)) return null
+            if (target.startsWith("initializer:")) {
+                if (target !in manifest.automatic) return null
+                SdkEntryPoint.Initializer(name)
+            } else {
+                if (target !in manifest.automatic && target !in manifest.allDeclared) return null
+                SdkEntryPoint.Provider(name)
+            }
+        } else {
+            val method = evidence.methods[target] ?: return null
             when (method.dispatch) {
                 SdkDispatch.STATIC -> SdkEntryPoint.StaticMethod(method.descriptor)
                 SdkDispatch.INTERFACE, SdkDispatch.VIRTUAL -> SdkEntryPoint.InstanceMethod(method.descriptor)

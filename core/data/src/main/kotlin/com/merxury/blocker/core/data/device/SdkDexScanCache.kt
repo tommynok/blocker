@@ -19,7 +19,10 @@ package com.merxury.blocker.core.data.device
 import com.merxury.blocker.core.database.cache.ComponentCacheDao
 import com.merxury.blocker.core.database.cache.SdkDexScanCacheEntity
 import com.merxury.blocker.core.model.component.AppKey
+import com.merxury.blocker.core.model.component.UserId
 import com.merxury.blocker.core.model.sdk.SdkCaller
+import com.merxury.blocker.core.model.sdk.SdkDexCoverage
+import com.merxury.blocker.core.model.sdk.SdkDexIssue
 import com.merxury.blocker.core.model.system.InstalledApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
@@ -33,6 +36,8 @@ private val cachedDexEntryPattern = Regex("classes(?:[2-9]|[1-9][0-9]+)?\\.dex")
 
 /** Persistent L2 cache for DEX facts scanned from installed APKs. */
 internal interface SdkDexScanCache {
+    suspend fun cachedPackages(user: UserId, catalogRevision: String): Set<String> = emptySet()
+
     suspend fun read(
         app: AppKey,
         apkRevision: String,
@@ -57,6 +62,14 @@ private const val MAX_CACHED_FACTS_CHARS = 262_144
 internal class RoomSdkDexScanCache @Inject constructor(
     private val dao: ComponentCacheDao,
 ) : SdkDexScanCache {
+    override suspend fun cachedPackages(user: UserId, catalogRevision: String): Set<String> = try {
+        dao.getCachedSdkPackages(user.value, catalogRevision).toHashSet()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "Cannot list cached SDK DEX packages for user %d", user.value)
+        emptySet()
+    }
     override suspend fun read(
         app: AppKey,
         apkRevision: String,
@@ -122,6 +135,10 @@ internal class RoomSdkDexScanCache @Inject constructor(
         includeCallers: Boolean,
         facts: SdkFacts,
     ) {
+        if (!facts.isCacheable()) {
+            Timber.d("Skipping SDK DEX cache write for non-cacheable scan of %s (%s)", app.key, facts.dexCoverage)
+            return
+        }
         try {
             val factsJson = Json.encodeToString(facts.toCached())
             if (factsJson.length > MAX_CACHED_FACTS_CHARS) {
@@ -155,8 +172,11 @@ private data class CachedSdkFacts(
     val methods: Map<String, CachedSdkMethod>,
     val hookableSignals: List<String> = emptyList(),
     val ambiguousSdkTypes: List<String> = emptyList(),
+    val unverifiedSignals: List<String> = emptyList(),
     val callers: List<CachedSdkCallerGroup>,
     val truncatedTargets: List<CachedSdkMethod>,
+    val dexCoverage: String = SdkDexCoverage.COMPLETE.name,
+    val dexIssues: List<String> = emptyList(),
 )
 
 @Serializable
@@ -186,6 +206,7 @@ private fun SdkFacts.toCached(): CachedSdkFacts = CachedSdkFacts(
     },
     hookableSignals = hookableSignals.sorted(),
     ambiguousSdkTypes = ambiguousSdkTypes.sorted(),
+    unverifiedSignals = unverifiedSignals.sorted(),
     callers = callers.entries
         .sortedWith(compareBy({ it.key.descriptor }, { it.key.dispatch.name }))
         .map { (method, sites) ->
@@ -198,6 +219,8 @@ private fun SdkFacts.toCached(): CachedSdkFacts = CachedSdkFacts(
     truncatedTargets = truncatedTargets
         .sortedWith(compareBy({ it.descriptor }, { it.dispatch.name }))
         .map { it.toCached() },
+    dexCoverage = dexCoverage.name,
+    dexIssues = dexIssues.map { it.name }.sorted(),
 )
 
 private fun SdkMethod.toCached() = CachedSdkMethod(descriptor, dispatch.name)
@@ -244,6 +267,12 @@ private fun CachedSdkFacts.toFacts(apkNames: Set<String>): SdkFacts = SdkFacts()
         require(type.startsWith("L") && type.endsWith(";")) { "Invalid cached ambiguous SDK type: $type" }
         ambiguousSdkTypes.add(type)
     }
+    for (signal in this@toFacts.unverifiedSignals) {
+        require(signal.isMethodSignal() || signal.startsWith("component:provider:")) {
+            "Invalid cached unverified signal: $signal"
+        }
+        unverifiedSignals.add(signal)
+    }
     for (group in this@toFacts.callers) {
         require(group.sites.isNotEmpty()) { "Cached caller group must not be empty" }
         val method = group.method.toMethod()
@@ -267,4 +296,28 @@ private fun CachedSdkFacts.toFacts(apkNames: Set<String>): SdkFacts = SdkFacts()
     for (target in this@toFacts.truncatedTargets) {
         truncatedTargets.add(target.toMethod())
     }
+    val parsedCoverage = SdkDexCoverage.valueOf(this@toFacts.dexCoverage)
+    require(parsedCoverage != SdkDexCoverage.UNREADABLE) {
+        "Unreadable DEX scan must not be reused from cache"
+    }
+    val parsedIssues = this@toFacts.dexIssues.mapTo(mutableSetOf()) { SdkDexIssue.valueOf(it) }
+    require(SdkDexIssue.TRANSIENT_IO_ERROR !in parsedIssues) {
+        "Transient DEX I/O failure must not be reused from cache"
+    }
+    if (parsedCoverage == SdkDexCoverage.COMPLETE) {
+        require(parsedIssues.isEmpty()) { "Complete DEX scan cannot carry DEX issues" }
+    } else {
+        require(parsedIssues.isNotEmpty() && present.isNotEmpty()) {
+            "Partial DEX cache entry must carry deterministic issues and matched facts"
+        }
+    }
+    dexCoverage = parsedCoverage
+    dexIssues.addAll(parsedIssues)
+}
+
+internal fun SdkFacts.isCacheable(): Boolean {
+    if (dexCoverage == SdkDexCoverage.UNREADABLE) return false
+    if (SdkDexIssue.TRANSIENT_IO_ERROR in dexIssues) return false
+    if (dexCoverage == SdkDexCoverage.PARTIAL && present.isEmpty()) return false
+    return true
 }

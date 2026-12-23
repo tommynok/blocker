@@ -18,10 +18,10 @@ package com.merxury.blocker.feature.appdetail.impl
 
 import com.merxury.blocker.core.model.component.ComponentId
 import com.merxury.blocker.core.model.sdk.SdkHookAppState
-import com.merxury.blocker.core.model.sdk.SdkHookExtensionStatus
 import com.merxury.blocker.core.model.system.ReadFailure
 import com.merxury.blocker.core.ui.TabState
 import com.merxury.blocker.core.ui.component.ComponentRow
+import com.merxury.blocker.core.ui.sdkhook.SdkHookDialog
 import com.merxury.blocker.feature.appdetail.api.navigation.AppDetailTabs
 import java.io.File
 
@@ -46,6 +46,7 @@ data class ComponentListUiState(
     val message: ListMessage? = null,
     val sdkHook: SdkHookAppState = SdkHookAppState(),
     val sdkHookDialog: SdkHookDialog? = null,
+    val isRecheckingSdkHook: Boolean = false,
 )
 
 /**
@@ -102,7 +103,7 @@ sealed interface MatchedRulesUiState {
  */
 data class MatchedRule(
     val key: String,
-    val ruleId: Int?,
+    val ruleId: String?,
     val title: String,
     val icon: File?,
     val rows: List<ComponentRow>,
@@ -110,41 +111,11 @@ data class MatchedRule(
     val metadataReadable: Boolean = true,
     val sdkId: String? = null,
     val hookSupported: Boolean = false,
-)
-
-/** On-demand guidance dialog shown when toggling an SDK switch cannot apply yet. */
-enum class SdkHookDialog {
-    NotInstalled,
-    NotActive,
-    OutOfScope,
-    Untrusted,
-    Incompatible,
-    RemotePrefsUnavailable,
-    UnsupportedProfile,
-    ;
-
-    companion object {
-        fun fromStatus(status: SdkHookExtensionStatus): SdkHookDialog? = when (status) {
-            SdkHookExtensionStatus.NotInstalled -> NotInstalled
-
-            SdkHookExtensionStatus.NotActive -> NotActive
-
-            SdkHookExtensionStatus.OutOfScope -> OutOfScope
-
-            SdkHookExtensionStatus.Untrusted -> Untrusted
-
-            SdkHookExtensionStatus.Incompatible -> Incompatible
-
-            SdkHookExtensionStatus.RemotePrefsUnavailable -> RemotePrefsUnavailable
-
-            SdkHookExtensionStatus.UnsupportedProfile -> UnsupportedProfile
-
-            SdkHookExtensionStatus.Ready,
-            SdkHookExtensionStatus.StorageFailed,
-            SdkHookExtensionStatus.Unknown,
-            -> null
-        }
-    }
+    val category: String? = null,
+) {
+    /** True when the user can toggle at least one component or block SDK initialization. */
+    val isControllable: Boolean
+        get() = rows.isNotEmpty() || sharedRows.isNotEmpty() || hookSupported
 }
 
 sealed interface ListMessage {

@@ -16,9 +16,10 @@ import com.merxury.blocker.core.data.repository.generalrule.CatalogGeneralRuleRe
 import com.merxury.blocker.core.database.catalog.CatalogDatabase
 import com.merxury.blocker.core.model.data.ComponentDetail
 import com.merxury.blocker.core.model.data.GeneralRule
+import com.merxury.blocker.core.model.data.legacyGeneralRuleId
 import com.merxury.blocker.core.testing.repository.TestUserDataRepository
 import com.merxury.blocker.core.testing.repository.defaultUserData
-import kotlinx.coroutines.Dispatchers
+import com.merxury.blocker.core.testing.util.MainDispatcherRule
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -35,6 +36,8 @@ import kotlin.time.Instant
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class CatalogReadersTest {
+    @get:Rule val dispatcherRule = MainDispatcherRule()
+
     @get:Rule val folder = TemporaryFolder()
 
     private val userData = TestUserDataRepository().apply { sendUserData(defaultUserData.copy(libDisplayLanguage = "en")) }
@@ -49,20 +52,20 @@ class CatalogReadersTest {
         database = Room.inMemoryDatabaseBuilder(context, CatalogDatabase::class.java).build()
         val dao = database.catalogDao()
         val icons = CatalogStorage(folder.root)
-        val sdkCatalog = InstalledSdkCatalog(dao, icons, folder.root, Dispatchers.IO)
-        installer = CatalogInstaller(dao, icons, sdkCatalog, Dispatchers.IO)
+        val sdkCatalog = InstalledSdkCatalog(dao, icons, folder.root, dispatcherRule.testDispatcher)
+        installer = CatalogInstaller(dao, icons, sdkCatalog, dispatcherRule.testDispatcher)
         val catalog = LocalCatalogRepository(
             dao,
             installer,
             BundledCatalogSource(context),
             icons,
-            Dispatchers.IO,
-            CatalogDownloader(folder.root, dao, installer, sdkCatalog, Dispatchers.IO) { _, _ ->
+            dispatcherRule.testDispatcher,
+            CatalogDownloader(folder.root, dao, installer, sdkCatalog, dispatcherRule.testDispatcher) { _, _ ->
                 error("Unexpected catalog download")
             },
         )
-        rules = CatalogGeneralRuleRepository(dao, catalog, userData)
-        details = LocalComponentDetailRepository(CatalogComponentDetailDataSource(dao), catalog, userData, Dispatchers.IO)
+        rules = CatalogGeneralRuleRepository(dao, catalog, sdkCatalog, userData, dispatcherRule.testDispatcher)
+        details = LocalComponentDetailRepository(CatalogComponentDetailDataSource(dao), catalog, userData, dispatcherRule.testDispatcher)
     }
 
     @After
@@ -73,11 +76,12 @@ class CatalogReadersTest {
         install()
         userData.setLibDisplayLanguage("zh-CN")
 
-        val rule = rules.getGeneralRule(1).first()
+        val rule = rules.getGeneralRule("1").first()
 
         assertThat(rule).isEqualTo(
             GeneralRule(
-                id = 1,
+                id = legacyGeneralRuleId(1),
+                legacyRuleId = 1,
                 name = "示例 SDK",
                 iconUrl = folder.root.resolve("catalog/icon-1/$FIXTURE_ICON").absolutePath,
                 company = "Company",
@@ -89,7 +93,7 @@ class CatalogReadersTest {
                 contributors = listOf("One", "Two"),
             ),
         )
-        val withoutIcon = rules.getGeneralRule(2).first()
+        val withoutIcon = rules.getGeneralRule(legacyGeneralRuleId(2)).first()
         assertThat(withoutIcon.name).isEqualTo("Second SDK")
         assertThat(withoutIcon.company).isNull()
         assertThat(withoutIcon.iconUrl).isNull()
@@ -100,14 +104,74 @@ class CatalogReadersTest {
         install()
         userData.setLibDisplayLanguage("zh-CN")
 
-        assertThat(rules.searchGeneralRule("示例 sdk").first().map { it.id }).containsExactly(1)
-        assertThat(rules.searchGeneralRule("second").first().map { it.id }).containsExactly(2)
+        assertThat(rules.searchGeneralRule("示例 sdk").first().map { it.id }).containsExactly(legacyGeneralRuleId(1))
+        assertThat(rules.searchGeneralRule("second").first().map { it.id }).containsExactly(legacyGeneralRuleId(2))
         assertThat(rules.searchGeneralRule("示例 s_k").first()).isEmpty()
         assertThat(rules.searchGeneralRule("sec%SDK").first()).isEmpty()
         assertThat(rules.searchGeneralRule("Example").first()).isEmpty()
         assertThat(rules.searchGeneralRule("Company").first()).isEmpty()
         assertThat(rules.searchGeneralRule("first").first()).isEmpty()
-        assertThat(rules.searchGeneralRule("").first().map { it.id }).containsExactly(1, 2).inOrder()
+        assertThat(rules.searchGeneralRule("").first().map { it.id }).containsExactly(legacyGeneralRuleId(1), legacyGeneralRuleId(2)).inOrder()
+    }
+
+    @Test
+    fun givenLinkedAndStandaloneSdks_whenReadingAndSearching_thenDeduplicatesLinkedAndIncludesStandalone() = runTest {
+        install(
+            sdks = """{"sdks":[""" +
+                """{"id":"com.posthog.posthog.android","name":"PostHog Android","match":[{"allOf":["class:com.posthog.PostHog"]}]},""" +
+                """{"id":"rule-1","ruleId":1,"match":[{"allOf":["class:com.example.Sdk"]}]}""" +
+                """]}""",
+        )
+        userData.setLibDisplayLanguage("zh-CN")
+
+        val all = rules.getGeneralRules().first()
+        assertThat(all.map { it.id }).containsExactly(
+            legacyGeneralRuleId(1),
+            legacyGeneralRuleId(2),
+            "com.posthog.posthog.android",
+        ).inOrder()
+        assertThat(all.first().name).isEqualTo("示例 SDK")
+        assertThat(all.last()).isEqualTo(GeneralRule(id = "com.posthog.posthog.android", name = "PostHog Android"))
+        assertThat(rules.getGeneralRule("com.posthog.posthog.android").first())
+            .isEqualTo(GeneralRule(id = "com.posthog.posthog.android", name = "PostHog Android"))
+        assertThat(rules.searchGeneralRule("posthog").first().map { it.id })
+            .containsExactly("com.posthog.posthog.android")
+    }
+
+    @Test
+    fun givenStandaloneAndLinkedSdksWithRichMetadata_whenReadingRules_thenPopulatesLocalizedMetadataIconsAndCapabilities() = runTest {
+        install(
+            components = LOCALIZED_COMPONENT + "\n" +
+                """{"name":"com.posthog.SyncService","recommendToBlock":false,"i18n":{"en":{"description":"PostHog sync service."}}}""",
+            sdks = """{"sdks":[""" +
+                """{"id":"com.posthog.posthog.android","name":"PostHog Android","category":"analytics","capabilities":["behavior-analytics"],"icon":"$FIXTURE_ICON","website":"https://posthog.com","i18n":{"en":{"company":"PostHog","description":"Product analytics SDK."},"zh-CN":{"name":"PostHog 行为分析","company":"PostHog 公司","description":"产品行为分析 SDK。"}},"components":["component:service:com.posthog.SyncService"],"match":[{"allOf":["class:com.posthog.PostHog"],"initialization":[{"route":"explicit","entryPoint":"method:Lcom/posthog/PostHog;->setup()V"}]}]},""" +
+                """{"id":"rule-1","ruleId":1,"category":"advertising","capabilities":["ad-serving"],"match":[{"allOf":["class:com.example.Sdk"]}]}""" +
+                """]}""",
+        )
+        userData.setLibDisplayLanguage("zh-CN")
+
+        val all = rules.getGeneralRules().first()
+        val linked = all.single { it.id == legacyGeneralRuleId(1) }
+        assertThat(linked.category).isEqualTo("advertising")
+        assertThat(linked.capabilities).containsExactly("ad-serving")
+
+        val standalone = all.single { it.id == "com.posthog.posthog.android" }
+        assertThat(standalone).isEqualTo(
+            GeneralRule(
+                id = "com.posthog.posthog.android",
+                name = "PostHog 行为分析",
+                iconUrl = folder.root.resolve("catalog/icon-1/$FIXTURE_ICON").absolutePath,
+                company = "PostHog 公司",
+                description = "产品行为分析 SDK。",
+                website = "https://posthog.com",
+                category = "analytics",
+                capabilities = listOf("behavior-analytics"),
+                hasInitControl = true,
+                declaredComponentCount = 1,
+            ),
+        )
+        assertThat(rules.searchGeneralRule("PostHog 公司").first().map { it.id })
+            .containsExactly("com.posthog.posthog.android")
     }
 
     @Test
@@ -116,11 +180,11 @@ class CatalogReadersTest {
         userData.setLibDisplayLanguage("en")
         turbineScope {
             val all = rules.getGeneralRules().testIn(backgroundScope)
-            val detail = rules.getGeneralRule(1).testIn(backgroundScope)
+            val detail = rules.getGeneralRule(legacyGeneralRuleId(1)).testIn(backgroundScope)
             val search = rules.searchGeneralRule("Example").testIn(backgroundScope)
             assertThat(all.awaitItem().map { it.name }).containsExactly("Example SDK", "Second SDK").inOrder()
             assertThat(detail.awaitItem().description).isEqualTo("English description")
-            assertThat(search.awaitItem().map { it.id }).containsExactly(1)
+            assertThat(search.awaitItem().map { it.id }).containsExactly(legacyGeneralRuleId(1))
 
             userData.setLibDisplayLanguage("zh-CN")
 
@@ -138,7 +202,7 @@ class CatalogReadersTest {
         install()
         turbineScope {
             val all = rules.getGeneralRules().testIn(backgroundScope)
-            val detail = rules.getGeneralRule(1).testIn(backgroundScope)
+            val detail = rules.getGeneralRule(legacyGeneralRuleId(1)).testIn(backgroundScope)
             val search = rules.searchGeneralRule("Example").testIn(backgroundScope)
             val oldPath = checkNotNull(detail.awaitItem().iconUrl)
             assertThat(all.awaitItem().first().iconUrl).isEqualTo(oldPath)
@@ -166,7 +230,7 @@ class CatalogReadersTest {
 
         turbineScope {
             val all = rules.getGeneralRules().testIn(backgroundScope)
-            val detail = rules.getGeneralRule(1).testIn(backgroundScope)
+            val detail = rules.getGeneralRule(legacyGeneralRuleId(1)).testIn(backgroundScope)
             val search = rules.searchGeneralRule("Example").testIn(backgroundScope)
 
             assertThat(detail.awaitItem().iconUrl).isNull()
