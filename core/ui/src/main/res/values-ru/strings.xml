@@ -136,8 +136,8 @@
     <string name="core_ui_sdk_hook_install_message">Для блокировки инициализации SDK требуется Blocker Extension Pack, включенный в Vector или LSPosed. Без него можно раскрывать SDK и блокировать их компоненты вручную.</string>
     <string name="core_ui_sdk_hook_download">Скачать</string>
     <string name="core_ui_sdk_hook_bridge_unavailable_title">Не удалось подключиться к Blocker Extension Pack</string>
-    <string name="core_ui_sdk_hook_bridge_unavailable_message">Blocker Extension Pack установлен, но Blocker не удалось подключиться к нему. Откройте сведения о приложении и проверьте, разрешены ли автозапуск, связанный запуск и работа в фоне (и не заморожено ли оно и не отключено). Если проблема сохраняется, обновите или переустановите расширение и повторите попытку.</string>
-    <string name="core_ui_sdk_hook_open_app_info">Открыть о приложении</string>
+    <string name="core_ui_sdk_hook_bridge_unavailable_message">Blocker Extension Pack установлен, но Blocker не удалось подключиться к нему. Откройте сведения о приложении и проверьте, разрешены ли автозапуск, связанный запуск и работа в фоне, и не заморожено ли расширение. Если проблема сохраняется, обновите или переустановите расширение и повторите попытку.</string>
+    <string name="core_ui_sdk_hook_open_app_info">Сведения о приложении</string>
     <string name="core_ui_sdk_hook_not_active_title">Blocker Extension Pack не активен</string>
     <string name="core_ui_sdk_hook_not_active_message">Blocker Extension Pack не активен. Чтобы блокировать инициализацию SDK, включите его в Vector или LSPosed, выберите %1$s и повторите попытку.</string>
     <string name="core_ui_sdk_hook_out_of_scope_title">Приложение не в области действия</string>
@@ -159,4 +159,22 @@
     <string name="core_ui_sdk_hook_allow_init">Разрешить инициализацию</string>
     <string name="core_ui_sdk_components_section">Компоненты (%1$d)</string>
     <string name="core_ui_sdk_hook_switch_desc">Разрешить инициализацию %1$s</string>
+    <string name="core_ui_sdk_category_all">Все</string>
+    <string name="core_ui_sdk_category_advertising">Реклама</string>
+    <string name="core_ui_sdk_category_analytics">Аналитика</string>
+    <string name="core_ui_sdk_category_push">Push-уведомления</string>
+    <string name="core_ui_sdk_category_crash">Отчеты о сбоях</string>
+    <string name="core_ui_sdk_category_location">Геолокация</string>
+    <string name="core_ui_sdk_category_privacy">Приватность и защита от мошенничества</string>
+    <string name="core_ui_sdk_capability_ad_serving">Показ рекламы</string>
+    <string name="core_ui_sdk_capability_ad_mediation">Медиация рекламы</string>
+    <string name="core_ui_sdk_capability_ad_measurement">Оценка рекламы</string>
+    <string name="core_ui_sdk_capability_behavior_analytics">Аналитика поведения</string>
+    <string name="core_ui_sdk_capability_attribution">Источники установок</string>
+    <string name="core_ui_sdk_capability_session_replay">Запись сеансов</string>
+    <string name="core_ui_sdk_capability_device_fingerprinting">Отпечаток устройства</string>
+    <string name="core_ui_sdk_capability_audience_profiling">Профилирование пользователей</string>
+    <string name="core_ui_sdk_capability_push_messaging">Push-уведомления</string>
+    <string name="core_ui_sdk_capability_crash_reporting">Отчеты о сбоях</string>
+    <string name="core_ui_sdk_capability_geofencing_proximity">Геозоны и окружение</string>
 </resources>
